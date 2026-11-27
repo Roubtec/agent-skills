@@ -22,7 +22,7 @@ The merge train of 27 November 2026 merged twelve PRs (#158–#169). Five of the
 Included:
 
 - **Preflight conflict forecast:** `merge-train`'s preflight reports, for the listed PRs that would rebase onto `main`, which pairs conflict and in which files. It is produced by `address-tasks`' `overlap.sh`, called from the folder beside `merge-train`'s own, the way `train.sh` already calls `address-review`'s `pr-branch.sh` and `ci.sh`. `overlap.sh` fetches nothing, so first fetch each head OID `survey` printed and the default branch's tip, and pass that tip as `--base`. Whether `survey` runs it (a new line kind) or a new `train.sh` command does is the implementer's call; the decision that matters, reusing `overlap.sh` rather than a second trial-merge implementation, is made here. The preflight paragraph says how the forecast feeds the order.
-- **Resolution check:** after a conflict is resolved and the agent has run `git -C <worktree> rebase --continue` (`train.sh` never continues a rebase itself), the skill names the comparison as a pair of commands: `git diff --stat=200 <base= of the rebase> HEAD` against `git diff --stat=200 <the PR's old base> <before=>`, compared per file. No new `train.sh` command. The skill says that a difference not explained by the resolution means stopping to look.
+- **Resolution check:** once a rebase that stopped on a conflict has *completed* (`train.sh` never continues a rebase itself, and one `git -C <worktree> rebase --continue` can stop again on a later commit, as #165's did, where `HEAD` holds only the replayed prefix), the skill names the comparison as a pair of commands: `git diff --stat=200 <base= of the rebase> HEAD` against `git diff --stat=200 <the PR's old base> <before=>`, compared per file. No new `train.sh` command. Each stop along the way is still resolved and inspected per hunk; the whole-range comparison runs once, after the last stop. The skill says that a difference not explained by the resolutions means stopping to look.
 - **Per-hunk resolution:** one sentence in the ground rules on mechanical conflicts: resolve per hunk (`git checkout -m <path>` to restart a file), never by taking a whole side without checking for cleanly merged content. Point at `rebase-stack/conflict-handling.md` rather than restating it.
 - **A clean merge of a counter can be wrong:** one clause where *Merge now or wait* names the counter tests an overlap could break. A counter both sides bumped identically merges without conflict and is still wrong, so a rebase whose `overlap=` lines include a test file runs that suite, conflict or not.
 
@@ -54,7 +54,7 @@ Both mirrors of `merge-train/SKILL.md` and `merge-train/train.sh`, `scripts/test
 ## Acceptance criteria
 
 - The preflight names the conflicting pairs and files before any merge, and a test covers a two-PR conflict and a clean pair.
-- After a resolved conflict, the skill names the two `git diff --stat` commands to compare per file, and says what a difference not explained by the resolution means.
+- Once a rebase that stopped on a conflict has completed, the skill names the two `git diff --stat` commands to compare per file, and says what a difference not explained by the resolutions means.
 - The skill states the per-hunk rule and the clean-counter clause in one place each.
 - Both mirrors stay in parity, and every suite `tests.yml` runs passes.
 
