@@ -12,7 +12,7 @@ Included:
 
 - The `deferred-to-task` disposition in the fixer brief of `plugins/dev-skills/workflows/wf-address-review.js` (the brief `fixInstructions()` builds) allocates the follow-up's number through the `write-tasks-task-numbers` shim's `taken` command, with the same rules the skill states: the numeric slot, the deliberate-skip note, and `outcome=incomplete` reported rather than treated as free.
 - Any other prompt in the three workflows that tells an agent to number a new task file. A sweep found only this one on `158c9fdb`; re-run it.
-- The suite that pins the workflow's prose, if it pins the old wording.
+- A pin for the new clause in the suite that pins the workflow's prose. It does not pin the old wording today, so nothing there needs removing.
 
 Out of scope:
 
@@ -36,6 +36,7 @@ Out of scope:
 
 - Keep the brief's other instructions for the follow-up file intact: the task folder and its deferred subfolder, restating the concern, linking the PR thread, and anchoring code references to named symbols.
 - The fixer runs inside the PR's worktree, so `taken`'s working-tree read is that worktree's. That is what the skill does too; say nothing beyond what the skill says.
+- `fixInstructions()` hands the fixer no repository slug. Take `--repo` from the PR's own URL (`${packet.pr.url}`) by the rule of the workflow's existing "WHICH REPOSITORY …" paragraphs (in the publication briefs): `<owner>/<repo>`, or `<host>/<owner>/<repo>` off github.com, and never from `gh repo view`. Pass `--folder <dir>` where the repository's task folder is not `tasks/`, since the brief already allows another layout.
 - If the reconcile suite gains a pin for the new clause, bump its `EXPECTED_CHECKS` deliberately, as its header asks.
 
 ## Acceptance criteria

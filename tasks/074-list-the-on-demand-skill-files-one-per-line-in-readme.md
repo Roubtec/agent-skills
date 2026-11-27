@@ -11,22 +11,23 @@ The same section still keeps one growing list inside a single paragraph: the sen
 Included:
 
 - Rewrite that paragraph as a lead sentence ("A skill also keeps there the rules only some of its runs need, so the rest do not carry them:") followed by a list, one file per line, each with its existing parenthetical about when it is read. The closing clause ("each of which `SKILL.md` sends a run to read in full when its case arises") moves to the lead sentence or follows the list.
-- Do the same for any other paragraph in "Helpers bundled inside a skill" that enumerates files one after another, if one exists when this is picked up. Name it in the PR.
+- The same split for the paragraph before it, "The same folder can carry prose that only a subagent reads…", which lists five files inline: `subagent-boundary.md`, `review-cycle/rebase-brief.md`, `review-cycle/fixer-brief.md`, `reviewer-brief.md` and `peer-brief.md`. Keep its lead clause and the closing sentence about how each brief is read.
+- Removing the connectors that joined the entries in prose (the commas and "and"s between them), since a list needs none.
 
 Out of scope:
 
-- Changing what any entry says, beyond splitting.
+- Changing what any entry says, beyond splitting and those connectors.
 - Any other README section.
 
 ## Context and references
 
 - `README.md` → "Helpers bundled inside a skill": the two lists PR #158 made ("One shim per line…" and "The scripts, likewise one per line:") are the model.
 - `AGENTS.md`: one line per paragraph in Markdown.
-- `scripts/test-skill-bundled-files.mjs` and `scripts/test-address-review-reconcile.mjs` read README. Check that neither pins the old sentence.
+- No suite reads `README.md` as of this task's writing. Re-check with `git grep -n README scripts/` when picking it up: the hits today are fixture strings only.
 
 ## Target files or areas
 
-`README.md` only, plus a suite only if it pins the sentence's current shape.
+`README.md` only.
 
 ## Implementation notes
 
@@ -44,4 +45,4 @@ Keep every file name in backticks exactly as now, since suites and readers grep 
 
 ## Review plan
 
-Diff the section word by word and confirm the change is only line breaks, list markers and the moved closing clause.
+Diff the section word by word and confirm the change is only line breaks, list markers, the removed connectors and the moved closing clauses.

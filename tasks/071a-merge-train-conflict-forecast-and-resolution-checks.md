@@ -9,9 +9,9 @@ Task 071 (scripting the long-running half of `merge-train`) must merge first. It
 The merge train of 27 November 2026 merged twelve PRs (#158–#169). Five of the eleven rebases stopped on a conflict, every one of them mechanical, and the train got through by two practices the skill does not name.
 
 1. **A conflict forecast before the first merge.** `train.sh survey` prints a `shared=` line for each file two or more listed PRs touch, but not which pairs actually *conflict*. A pairwise `git merge-tree --write-tree --name-only` over the PR heads, touching no ref or working tree, predicted every conflict the train met: a README cluster, a test-suite counter, and a `SKILL.md` paragraph one PR deleted while another reworded it. That let the conflict-free PRs go first and the resolutions be planned before the user left. `address-tasks/overlap.sh` already does exactly this trial merge for a batch's branches.
-2. **A diff-stat parity check after every resolved conflict.** Comparing the per-file `git diff --stat <new base> HEAD` of the rebased range with the PR's original `<old base>..<old head>` caught both resolution mistakes of the run:
-   - A whole-file `git checkout --ours`/`--theirs` silently dropped hunks the merge had already applied cleanly from the other side.
-   - A test counter (`EXPECTED_CHECKS` in `scripts/test-address-review-reconcile.mjs`) that `main` and the PR had raised identically, 288 → 290, merged with *no conflict* to a value two short. The stat showed that test file one line short of the PR's own change, and running the suite confirmed the count.
+2. **A diff-stat parity check after every resolved conflict.** Comparing the per-file `git diff --stat <new base> HEAD` of the rebased range with the PR's original `<old base>..<old head>` caught the run's one resolution mistake: a whole-file `git checkout --ours`/`--theirs` that silently dropped hunks the merge had already applied cleanly from the other side.
+
+   A second mistake was not a resolution at all. A test counter (`EXPECTED_CHECKS` in `scripts/test-address-review-reconcile.mjs`) that `main` and the PR had raised identically, 288 → 290, merged with *no conflict* to a value two short. Running that suite caught it; the stat would also have shown the file one line short of the PR's own change. That is why the scope below covers clean merges of a counter separately.
 
    The stat also explains every legitimate difference: a one-line paragraph rewrite that became a one-line list insertion shows as one fewer deletion.
 
@@ -21,8 +21,8 @@ The merge train of 27 November 2026 merged twelve PRs (#158–#169). Five of the
 
 Included:
 
-- **Preflight conflict forecast:** `merge-train`'s preflight reports, for the listed PRs that would rebase onto `main`, which pairs conflict and in which files. Use `train.sh survey` (a new line kind), a call to `address-tasks`' `overlap.sh` from the folder beside it, or a new `train.sh` command; choose and say why in the PR. The preflight paragraph says how the forecast feeds the order.
-- **Resolution check:** after a conflict is resolved and the rebase continued, compare the rebased range's per-file stat with the PR's original. Either `train.sh` prints both stats, or the differing paths, when a rebase that stopped is continued; or the skill names the comparison. The skill says that a difference not explained by the resolution means stopping to look.
+- **Preflight conflict forecast:** `merge-train`'s preflight reports, for the listed PRs that would rebase onto `main`, which pairs conflict and in which files. It is produced by `address-tasks`' `overlap.sh`, called from the folder beside `merge-train`'s own, the way `train.sh` already calls `address-review`'s `pr-branch.sh` and `ci.sh`. `overlap.sh` fetches nothing, so first fetch each head OID `survey` printed and the default branch's tip, and pass that tip as `--base`. Whether `survey` runs it (a new line kind) or a new `train.sh` command does is the implementer's call; the decision that matters, reusing `overlap.sh` rather than a second trial-merge implementation, is made here. The preflight paragraph says how the forecast feeds the order.
+- **Resolution check:** after a conflict is resolved and the agent has run `git -C <worktree> rebase --continue` (`train.sh` never continues a rebase itself), the skill names the comparison as a pair of commands: `git diff --stat=200 <base= of the rebase> HEAD` against `git diff --stat=200 <the PR's old base> <before=>`, compared per file. No new `train.sh` command. The skill says that a difference not explained by the resolution means stopping to look.
 - **Per-hunk resolution:** one sentence in the ground rules on mechanical conflicts: resolve per hunk (`git checkout -m <path>` to restart a file), never by taking a whole side without checking for cleanly merged content. Point at `rebase-stack/conflict-handling.md` rather than restating it.
 - **A clean merge of a counter can be wrong:** one clause where *Merge now or wait* names the counter tests an overlap could break. A counter both sides bumped identically merges without conflict and is still wrong, so a rebase whose `overlap=` lines include a test file runs that suite, conflict or not.
 
@@ -42,7 +42,7 @@ Out of scope:
 
 ## Target files or areas
 
-Both mirrors of `merge-train/SKILL.md` and `merge-train/train.sh`, `scripts/test-merge-train.sh`, and README's `train.sh` paragraph if a command or line kind is added.
+Both mirrors of `merge-train/SKILL.md` and `merge-train/train.sh`, `scripts/test-merge-train.sh`, README's `merge-train/train.sh` bullet (which names the sibling helpers it calls, and gains `overlap.sh`), and README's `test-merge-train.sh` paragraph for what the suite now covers.
 
 ## Implementation notes
 
@@ -54,7 +54,7 @@ Both mirrors of `merge-train/SKILL.md` and `merge-train/train.sh`, `scripts/test
 ## Acceptance criteria
 
 - The preflight names the conflicting pairs and files before any merge, and a test covers a two-PR conflict and a clean pair.
-- After a resolved conflict, the run has the rebased and original per-file stats side by side (from `train.sh` or a command the skill names), and the skill says what a difference not explained by the resolution means.
+- After a resolved conflict, the skill names the two `git diff --stat` commands to compare per file, and says what a difference not explained by the resolution means.
 - The skill states the per-hunk rule and the clean-counter clause in one place each.
 - Both mirrors stay in parity, and every suite `tests.yml` runs passes.
 

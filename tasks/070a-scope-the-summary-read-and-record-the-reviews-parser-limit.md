@@ -40,11 +40,13 @@ Both mirrors of `address-review/publish.sh` and `address-review/reviews.sh`, `sc
 
 - `publish.sh` already knows `$REPO` and `$PR`, and accepts github.com only, so the URL prefix is fixed. Build it once, lower-cased.
 - The filter only narrows what can match. A comment it drops cannot make the Summary read `present`, so the change cannot cause a missing Summary.
+- Two existing rows in `test-address-review-publish.sh`'s section 2, "another user's equal comment is not this run's Summary" and "nor is a different comment of the authenticated user", build their comment with `html_url: "u"`. Once the filter is in, those comments are dropped for their URL, and both rows would pass even with the author or body check deleted. Give them an in-PR `html_url` (for example `https://github.com/acme/widgets/pull/7#issuecomment-2`, with the suite's own repository and PR number) so each keeps pinning its own check.
 - Keep the header paragraph to what a caller needs: the shape that triggers the limit, what is lost, what is kept, and that `parsed` does not signal it.
 
 ## Acceptance criteria
 
 - With a comment from another PR carrying the same author and body in the listing, `publish.sh` posts the Summary rather than reporting `summary=present`, and a test shows it.
+- The section 2 rows for another user's equal comment and the user's different comment carry in-PR URLs, and each fails when its own check (author, body) is removed.
 - `reviews.sh`'s header states the last-entry limit, and a test pins the cut-short text with `parsed:true`.
 - The two mirrors of each script stay byte-identical, and every suite `tests.yml` runs passes.
 
