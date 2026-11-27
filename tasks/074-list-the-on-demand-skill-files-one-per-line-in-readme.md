@@ -11,7 +11,7 @@ The same section still keeps one growing list inside a single paragraph: the sen
 Included:
 
 - Rewrite that paragraph as a lead sentence ("A skill also keeps there the rules only some of its runs need, so the rest do not carry them:") followed by a list, one file per line, each with its existing parenthetical about when it is read. The closing clause ("each of which `SKILL.md` sends a run to read in full when its case arises") moves to the lead sentence or follows the list.
-- The same split for the paragraph before it, "The same folder can carry prose that only a subagent reads…", which lists five files inline: `subagent-boundary.md`, `review-cycle/rebase-brief.md`, `review-cycle/fixer-brief.md`, `reviewer-brief.md` and `peer-brief.md`. Keep its lead clause and the closing sentence about how each brief is read.
+- The same split for the paragraph before it, "The same folder can carry prose that only a subagent reads…", which lists five files inline: `subagent-boundary.md`, `review-cycle/rebase-brief.md`, `review-cycle/fixer-brief.md`, `reviewer-brief.md` and `peer-brief.md`. Keep its lead clause and the closing sentence about how each brief is read. The three review briefs share one clause ("which hold each review role's own rules"), so they stay together on one list line with that clause, rather than repeating or rewording it.
 - Removing the connectors that joined the entries in prose (the commas and "and"s between them), since a list needs none.
 
 Out of scope:
@@ -31,11 +31,11 @@ Out of scope:
 
 ## Implementation notes
 
-Keep every file name in backticks exactly as now, since suites and readers grep for them. Keep the order, which groups the files by skill.
+Keep every file name in backticks exactly as now, since readers grep for them. Keep the order, which groups the files by skill.
 
 ## Acceptance criteria
 
-- Each on-demand file README lists sits on its own line, with its parenthetical unchanged.
+- Each file in both paragraphs sits on its own list line, except the three review briefs, which share one, with its parenthetical or `which` clause unchanged.
 - No file name is lost: the backticked names in the section are the same set before and after.
 - markdownlint and every suite `tests.yml` runs pass.
 
