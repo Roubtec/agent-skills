@@ -218,10 +218,10 @@
 #         the latest record of every entry still listed, each PR's `green=`,
 #         then every `merged=` and `note=`, after `outcome=state`.
 #
-# The branch mechanics, the rollup reading and the trial merges are not
-# reimplemented here: they are `pr-branch.sh` and `ci.sh` of the
-# `address-review` skill and `overlap.sh` of the `address-tasks` skill, called
-# from those skills' folders beside this skill's.
+# The branch mechanics and the rollup reading are not reimplemented here:
+# they are `pr-branch.sh` and `ci.sh` of the `address-review` skill, called
+# from that skill's folder beside this skill's. The trial merges are
+# `overlap.sh` of the `address-tasks` skill, called the same way.
 #
 # Output: `key=value` lines on stdout, `outcome=` first; the explanation of a
 # stop goes to stderr. Exit status: 0 to proceed, 3 on anything else that was
