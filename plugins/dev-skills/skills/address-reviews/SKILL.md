@@ -378,7 +378,7 @@ Do **not** give any subagent another PR's context — strict per-PR isolation.
 Inherit `address-tasks` → "Adaptive throttling" in full (storage headroom before each fan-out, `ENOSPC` back-off, serialize shared-exclusive-resource phases, fan out less on `429`/`529`).
 
 Effective subagent concurrency remains the number of PRs in flight at once, while each review entry also starts one peer CLI process.
-Because concurrent entries each invoke the peer, repeated peer-side rate, transient usage, or capacity failures are a signal to reduce the next fan-out (and retry each affected invocation at most once), just like provider `429`/`529` pressure; a definitive auth/usage exhaustion may mark the peer unavailable without blocking own-harness review.
+Those launches count toward the batch throttle in the `review-cycle` skill's *The peer step*, the one rule that caps them; a definitive auth/usage exhaustion may mark the peer unavailable without blocking own-harness review.
 
 ## Cleanup
 
