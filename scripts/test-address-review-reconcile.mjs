@@ -282,7 +282,7 @@ function check(name, cond, detail) {
 // one too many and is not a way to audit it. Bump it deliberately when adding
 // or removing a check — a scenario that silently stops running is invisible to
 // a suite that only gates on failures.
-const EXPECTED_CHECKS = 309;
+const EXPECTED_CHECKS = 312;
 
 const src = readFileSync(join(workflows, SOURCE), "utf8");
 // The runtime requires `export const meta` as the first statement, which is
@@ -6393,8 +6393,8 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "the publish brief makes each ordered re-run part of the success contract — `rerun` reported on the lane's entry, a rejected request an abort before the replies — and the schema carries the field",
     /set `rerun` to true ONLY if that list covers EVERY distinct run id the lane names/.test(flakeBrief) &&
-      /set `published: false` and `aborted: "flake re-run failed: <lane, run id, what gh returned>"` and STOP here, before step 4/.test(flakeBrief) &&
-      /On a push that ADVANCED the branch nothing is ordered here and both fields are left out/.test(flakeBrief) &&
+      /set `published: false` and `aborted: "flake re-run failed: <lane, run id, what the helper returned>"` and STOP here, before step 4/.test(flakeBrief) &&
+      /On a push that ADVANCED the branch nothing is ordered here and all four fields \(`rerun`, `rerunAccepted`, `rerunInProgress`, `rerunSuperseded`\) are left out/.test(flakeBrief) &&
       /rerun: \{ type: "boolean", description: "On a `ci-failure` entry whose disposition is `flake-rerun`, after a NO-OP push/.test(src),
     flakeBrief.slice(0, 200),
   );
@@ -6534,6 +6534,30 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
       /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `gh run rerun` accepted for every run id the lane names/.test(awaitedBesideRefused.result.note || "") &&
       /its flake re-run is STILL OWED/.test(awaitedBesideRefused.seen.recordPrompts[0] || ""),
     `${awaitedBesideRefused.status}: ${(awaitedBesideRefused.result.note || "").slice(0, 300)}`,
+  );
+  // A refused lane's record still classifies each run id on its own.
+  const laneLine = (r) => (r.seen.recordPrompts[0] || "").split("\n").filter((l) => /thread=tests/.test(l)).join(" | ");
+  const awaitedLine = laneLine(awaitedBesideRefused);
+  check(
+    "the record of a refused lane keeps an in-progress run id apart from the unanswered one: the first owed and to be asked again once its run completes, the second owed with no answer",
+    /STILL OWED, each run id standing on its own: run id\(s\) 779 are owed with no answer accounting for them/.test(awaitedLine) &&
+      /Run id\(s\) 777 are owed and were NOT refused: the run was still in progress.* ask again once it completes/.test(awaitedLine),
+    awaitedLine.slice(0, 600),
+  );
+  const supersededBesideRefused = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, undefined, { rerunSuperseded: ["779"] }) });
+  const supersededLine = laneLine(supersededBesideRefused);
+  check(
+    "a superseded run excuses only itself too, and the refused lane's record does not report it as owed: the unanswered id alone is owed, the superseded one owed nothing",
+    supersededBesideRefused.status === "fixed-publish-failed" &&
+      /STILL OWED, each run id standing on its own: run id\(s\) 777 are owed with no answer accounting for them/.test(supersededLine) &&
+      /Run id\(s\) 779 are owed NOTHING: they ran on a commit the branch has since moved past/.test(supersededLine),
+    `${supersededBesideRefused.status}: ${supersededLine.slice(0, 600)}`,
+  );
+  const acceptedBesideSuperseded = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, ["777"], { rerunSuperseded: ["779"] }) });
+  check(
+    "a repeated lane with one run accepted and the other superseded owes nothing: published in full, no record left",
+    acceptedBesideSuperseded.status === "fixed-published" && acceptedBesideSuperseded.seen.recordPrompts.length === 0 && !/still OWED/.test(acceptedBesideSuperseded.result.note || ""),
+    `${acceptedBesideSuperseded.status}: ${acceptedBesideSuperseded.seen.recordPrompts.length} record brief(s) | ${(acceptedBesideSuperseded.result.note || "").slice(0, 200)}`,
   );
   // A superseded run re-runs nothing and owes nothing: the publication is
   // complete in full, so no record is left to carry anything forward.
