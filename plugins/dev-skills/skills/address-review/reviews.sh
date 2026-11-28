@@ -64,12 +64,13 @@
 # reads as `parsed: false` with the review's `url` to open, never as no block.
 #
 # One limit, which `parsed` does not signal: the block's end is looked for
-# outside code fences only, so a rule (`---`) or a `- **Label:** …` bullet
-# among the LAST entry's own lines ends the block there. That entry keeps its
-# file, its line and the text above the cut, loses the rest, and still counts,
-# so `parsed` stays true. The review's `body` holds the whole text. In an
-# earlier entry the same line drops the entries after it, which the count
-# catches as `parsed: false`.
+# outside code fences only, so any of the lines that end it (`</details>`, a
+# heading such as `### Suggested fix`, a rule such as `---`, a
+# `- **Label:** …` bullet) among the LAST entry's own lines ends the block
+# there. That entry keeps its file, its line and the text above the cut, loses
+# the rest, and still counts, so `parsed` stays true. The review's `body`
+# holds the whole text. In an earlier entry the same line drops the entries
+# after it, which the count catches as `parsed: false`.
 #
 # Scope. Every review and comment this reads must carry an `html_url` inside
 # the requested repository and pull request; a paginated read run beside
