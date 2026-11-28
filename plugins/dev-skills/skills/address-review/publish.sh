@@ -40,8 +40,9 @@
 #   - a resolve is attempted only once the reply is on the thread, and not at
 #     all on a thread found resolved, which still gets its reply.
 # and the Summary is posted once every line succeeded, unless a top-level
-# comment of the authenticated user already holds that body. So a run that
-# stopped part-way is finished by running it again with the same files.
+# comment of the authenticated user already holds that body; a comment whose
+# url is not inside this PR is never taken for it. So a run that stopped
+# part-way is finished by running it again with the same files.
 #
 #   outcome=published   every line is settled and the Summary is on the PR
 #   outcome=partial     a write failed, or could not be confirmed (exit 3)
@@ -281,12 +282,17 @@ done 3<"$TMPD/plan"
 if [ "$MISSED" = 1 ]; then
 	record "summary=withheld"
 else
-	# shellcheck disable=SC2016 # $me and $body are jq's
+	# A paginated read run beside other gh calls has returned another pull
+	# request's objects, so only a comment whose url is inside this PR counts.
+	here="$(printf 'https://github.com/%s/pull/%s' "$REPO" "$PR" | tr '[:upper:]' '[:lower:]')"
+	# shellcheck disable=SC2016 # $me, $here and $body are jq's
 	if gh api --paginate "repos/$REPO/issues/$PR/comments" --jq '.[] | {login: .user.login, body, url: .html_url}' >"$TMPD/comments" &&
-		prior="$(jq -rs --arg me "$ME" --rawfile body "$SUMMARY" '
+		prior="$(jq -rs --arg me "$ME" --arg here "$here" --rawfile body "$SUMMARY" '
 			def norm: gsub("\r"; "") | gsub("[ \t]+\n"; "\n") | sub("^[ \t\n]+"; "") | sub("[ \t\n]+$"; "");
+			def ours: (if type == "string" then ascii_downcase else "" end)
+				| . == $here or startswith($here + "#") or startswith($here + "/") or startswith($here + "?");
 			($body | norm) as $want
-			| [.[] | select(.login == $me and ((.body // "") | norm) == $want) | .url][0] // ""' "$TMPD/comments")"; then
+			| [.[] | select(.login == $me and ((.body // "") | norm) == $want and (.url | ours)) | .url][0] // ""' "$TMPD/comments")"; then
 		if [ -n "$prior" ]; then
 			record "summary=present$TAB$prior"
 		elif url="$(gh api --method POST "repos/$REPO/issues/$PR/comments" -F "body=@$SUMMARY" --jq '.html_url // empty')" && [ -n "$url" ]; then

@@ -352,17 +352,33 @@ jq --rawfile b "$D/t1.md" '.threads[0].comments[0] |= (.author.login = "me-bot" 
 publish
 has "2: the comment under review is never taken for the reply to it" "$OUT" "thread=T1	reply=posted"
 fresh
-jq --rawfile b "$D/summary.md" '.issue += [{id: 2, user: {login: "alice"}, body: $b, html_url: "u"}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
+jq --rawfile b "$D/summary.md" '.issue += [{id: 2, user: {login: "alice"}, body: $b, html_url: "https://github.com/acme/widgets/pull/7#issuecomment-2"}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
 publish
 has "2: another user's equal comment is not this run's Summary" "$OUT" "summary=posted"
 fresh
-jq '.issue += [{id: 2, user: {login: "me-bot"}, body: "@codex review", html_url: "u"}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
+jq '.issue += [{id: 2, user: {login: "me-bot"}, body: "@codex review", html_url: "https://github.com/acme/widgets/pull/7#issuecomment-2"}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
 publish
 has "2: nor is a different comment of the authenticated user" "$OUT" "summary=posted"
 fresh
 jq '.issue += [{id: 2, user: {login: "me-bot"}, body: "\r\n## Summary of Review Fixes  \r\n\r\n- quoted the path\r\n\r\n", html_url: "https://github.com/acme/widgets/pull/7#issuecomment-2"}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
 publish
 has "2: an equal Summary is recognised across line ends and outer whitespace" "$OUT" "summary=present	https://github.com/acme/widgets/pull/7#issuecomment-2"
+# The same user and body on a comment the listing should not have held.
+elsewhere() { # <label> <html_url, or null>
+	fresh
+	jq --rawfile b "$D/summary.md" --argjson u "$2" '.issue += [{id: 2, user: {login: "me-bot"}, body: $b, html_url: $u}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
+	publish
+	has "2: an equal comment of the authenticated user $1 is not this PR's Summary" "$OUT" "summary=posted	https://github.com/acme/widgets/pull/7#issuecomment-"
+}
+elsewhere "on another pull request" '"https://github.com/acme/widgets/pull/9#issuecomment-2"'
+is "2: ...so the Summary is posted to this one" "$(summaries)" 1
+elsewhere "on a pull request whose number only starts with this one's" '"https://github.com/acme/widgets/pull/70#issuecomment-2"'
+elsewhere "on the same number in another repository" '"https://github.com/acme/gadgets/pull/7#issuecomment-2"'
+elsewhere "with no url to place it by" null
+fresh
+jq --rawfile b "$D/summary.md" '.issue += [{id: 2, user: {login: "me-bot"}, body: $b, html_url: "https://github.com/Acme/Widgets/pull/7#issuecomment-2"}]' "$FAKE/state.json" >"$FAKE/state.new" && mv "$FAKE/state.new" "$FAKE/state.json"
+publish
+has "2: the repository's casing does not put a comment outside the PR" "$OUT" "summary=present	https://github.com/Acme/Widgets/pull/7#issuecomment-2"
 
 fresh
 printf 'T4\tresolve\tt1.md\nT1\treply\tt1.md\n' >"$D/dispositions.tsv"
