@@ -3,7 +3,7 @@
 #
 # Usage:
 #   train.sh survey --repo <owner>/<repo> <PR>...
-#   train.sh forecast --repo <owner>/<repo> <PR> <PR>...
+#   train.sh forecast --repo <owner>/<repo> <PR>...
 #   train.sh check  --repo <owner>/<repo> --pr <N> [--head <oid>] [--lane <identity>]... [--since <time>]
 #   train.sh rebase --repo <owner>/<repo> --pr <N> --head <oid> [--green <oid>] [--from <parent's old tip>]
 #   train.sh push   --repo <owner>/<repo> --pr <N> --expect <head-oid>
@@ -91,7 +91,9 @@
 #         a trial merge of each open one's head into the default branch's tip
 #         and of every pair of them, by `overlap.sh` of the `address-tasks`
 #         skill. It fetches that tip as `rebase` does and the heads by commit
-#         id, and touches no local branch, index or working tree.
+#         id, and touches no local branch, index or working tree: the fetch of
+#         the tip moves what any fetch of that branch moves (its
+#         remote-tracking ref, a tag that comes with it) and nothing else.
 #           pr=<N> TAB head=<oid> TAB onto-base=<clean|conflict|merged>
 #                             how that head merges into the tip (`merged`:
 #                             the tip already holds it)
@@ -101,15 +103,20 @@
 #                             still merge. `stacked`: one holds the other's
 #                             commits, so there is nothing to forecast
 #           conflict=<N> TAB <M> TAB <path>  one per file the pair conflicts in
-#           left-out=<N> TAB state=<MERGED|CLOSED>   a listed PR that is not open
+#           left-out=<N> TAB <why>   a listed PR that is not forecast:
+#                             `state=<MERGED|CLOSED>`, not open;
+#                             `stacked-on=<branch>`, based on another branch
+#                             than the default one, so its conflicts are its
+#                             parent's until that merges and it is rebased;
+#                             `same-head=<M>`, on the commit PR #M is on
 #         under `outcome=<clean|overlap|conflict>`, the worst of them, and
-#         `base=<the tip>`. All three exit 0: this is advice for the order,
-#         and a PR that conflicts with every other still goes in some order.
-#         A PR stacked on another is read with its parent's commits in it, so
-#         it shows its parent's conflicts as well as its own.
-#           outcome=too-few   fewer than two of the listed PRs are open
-#         A PR that could not be read, or a head that could not be fetched,
-#         is a failure of the whole forecast.
+#         `base=<the tip>`.
+#           outcome=too-few   fewer than two PRs are left to forecast: only
+#                             the `left-out=` lines follow
+#         Every outcome exits 0: this is advice for the order, and a PR that
+#         conflicts with every other still goes in some order. A PR that
+#         could not be read, or a head that could not be fetched, is a
+#         failure of the forecast (exit 1) and says nothing about the PRs.
 # rebase  Brings the worktree's branch level with the PR head where that loses
 #         nothing, pins the default branch's tip, and rebases onto it with
 #         `--no-update-refs --no-rebase-merges`. `--head` is the head whose
@@ -669,7 +676,7 @@ cmd_survey() {
 cmd_forecast() {
 	parse "$@"
 	[ -z "$PR" ] || usage "forecast takes the PR numbers as plain arguments"
-	local n count=0 seen=" " heads="" map="" left="" open=0 out rc=0 base remote tmp
+	local n seen=" " heads="" map="" left="" why open=0 out rc=0 base remote tmp
 	for n in $PRS; do
 		case "$n" in
 		*[!0-9]*) usage "'$n' is not a PR number" ;;
@@ -678,9 +685,8 @@ cmd_forecast() {
 		*" $n "*) usage "PR #$n is named twice" ;;
 		esac
 		seen="$seen$n "
-		count=$((count + 1))
 	done
-	[ "$count" -ge 2 ] || usage "forecast needs at least two PR numbers"
+	[ -n "$PRS" ] || usage "forecast needs a PR number"
 	need_sibling "$PRB"
 	need_sibling "$OVERLAP"
 	git rev-parse --git-dir >/dev/null 2>&1 ||
@@ -688,8 +694,17 @@ cmd_forecast() {
 	for n in $PRS; do
 		PR="$n"
 		facts "Nothing was forecast."
+		why=""
 		if [ "$F_STATE" != OPEN ]; then
-			left="${left}left-out=$n${TAB}state=$F_STATE
+			why="state=$F_STATE"
+		elif [ "$F_BASE" != "$F_DEFAULT" ]; then
+			why="stacked-on=$F_BASE"
+		else
+			# overlap.sh takes each commit once, and one forecast serves both.
+			why="$(printf '%s' "$map" | awk -F "$TAB" -v h="$F_HEAD" '$1 == h { print "same-head=" $2 }')"
+		fi
+		if [ -n "$why" ]; then
+			left="${left}left-out=$n$TAB$why
 "
 			continue
 		fi
@@ -701,8 +716,8 @@ cmd_forecast() {
 	if [ "$open" -lt 2 ]; then
 		say "outcome=too-few"
 		printf '%s' "$left"
-		note "fewer than two of the listed PRs are open, so there is no pair to forecast."
-		exit 3
+		note "fewer than two of the listed PRs are left to forecast, so there is no pair. Nothing was changed, and nothing here holds a PR back."
+		exit 0
 	fi
 	out="$(bash "$PRB" pin-base --repo "$REPO" --base "$F_DEFAULT")" ||
 		fail "could not fetch '$F_DEFAULT' from $REPO. A stale ref is not a fallback; nothing was forecast."

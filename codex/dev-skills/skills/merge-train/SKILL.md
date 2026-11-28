@@ -66,7 +66,8 @@ A `no-such-pr` is a number the repository has no pull request for (a typo, an is
 A `gh-failed` is a PR that may well exist and be ready: survey that number again once, and if it is still unreadable, ask the user before starting rather than leave it out.
 Then run `train.sh -C <checkout> forecast --repo <owner>/<repo> <PR numbers…>` on the PRs the survey read, in any checkout of the repository.
 It trial-merges each open PR's head into `main`'s tip and every pair of them, moving no branch: a `pair=<N> <M> conflict` line is two PRs of which the second to merge will stop its rebase, each `conflict=` line a file they stop in, and each `base-conflict=` line a file a PR already conflicts with `main` in.
-A PR stacked on another is read with its parent's commits in it.
+A `left-out=` line is a PR it did not forecast: one stacked on another, whose conflicts are its parent's until the parent merges, or one that is not open.
+A forecast that fails, or answers `too-few` because fewer than two PRs were left to compare, holds nothing up: say so and plan from the survey alone.
 From both, and from the diffs where a `shared=` line, a forecast conflict or a migration calls for a look, work out and tell the user:
 
 - **Stacks.**

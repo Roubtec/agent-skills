@@ -1340,6 +1340,7 @@ A="$(tip pa "$U")"
 B="$(tip pb "$U")"
 refs() { git -C "$R" for-each-ref refs/heads refs/tags; git -C "$R" rev-parse HEAD; git -C "$R" status --porcelain; }
 REFS="$(refs)"
+remotes() { git -C "$R" for-each-ref --format='%(refname) %(objectname)' refs/remotes | grep -v '^refs/remotes/origin/feature '; }
 call forecast --repo acme/widgets 7 8 9
 is "8: a forecast with a conflicting pair still exits 0: it is advice" "$RC" 0
 is "8: ...under the worst verdict" "$(val outcome)" conflict
@@ -1356,6 +1357,7 @@ has "8: the stop is said to be none" "$ERR" "never a reason to leave a PR out"
 is "8: no local branch, tag, HEAD or file of the checkout is touched" "$(refs)" "$REFS"
 [ ! -f "$(git -C "$R" rev-parse --absolute-git-dir)/FETCH_HEAD" ] || ! grep -q "$B" "$(git -C "$R" rev-parse --absolute-git-dir)/FETCH_HEAD"
 ok "8: ...and the heads leave no FETCH_HEAD line" $?
+is "8: ...nor a remote-tracking ref: the default branch's, at its tip, is the one that moved" "$(remotes)" "refs/remotes/origin/main $MAIN"
 call forecast --repo acme/widgets 7 9
 is "8: a clean pair alone is a clean forecast" "$(val outcome)" clean
 is "8: ...exit 0" "$RC" 0
@@ -1369,18 +1371,33 @@ has "8: ...in that file" "$OUT" "base-conflict=10	shared"
 has "8: ...which is not the pair's conflict" "$OUT" "pair=9	10	clean"
 branch_pr 11 pe pa eleven one
 call forecast --repo acme/widgets 7 11 9
-has "8: a PR stacked on another is a stacked pair, not a forecast" "$OUT" "pair=7	11	stacked"
+has "8: a PR that holds another's commits is a stacked pair, not a forecast" "$OUT" "pair=7	11	stacked"
+facts 11 pr=11 branch=pe base=pa head="$(tip pe "$U")"
+call forecast --repo acme/widgets 7 11 9
+has "8: a PR based on another PR's branch is left out by name" "$OUT" "left-out=11	stacked-on=pa"
+lacks "8: ...of every pair, so its parent's conflicts are never read as its own" "$OUT" "	11	"
+lacks "8: ...and of the PRs read" "$OUT" "pr=11"
+has "8: ...while the others are forecast" "$OUT" "pair=7	9	clean"
+facts 13 pr=13 branch=twin head="$A"
+call forecast --repo acme/widgets 7 13 9
+is "8: a second PR on a commit already listed does not fail the forecast" "$RC" 0
+has "8: ...it is left out, naming the PR that stands for it" "$OUT" "left-out=13	same-head=7"
+has "8: ...and that one is forecast" "$OUT" "pair=7	9	clean"
 facts 8 pr=8 state=MERGED merged="$MC" head="$B"
 call forecast --repo acme/widgets 7 8 9
 has "8: a listed PR that is not open is left out by name" "$OUT" "left-out=8	state=MERGED"
 lacks "8: ...and out of every pair" "$OUT" "pair=7	8"
-has "8: ...while the others are forecast" "$OUT" "pair=7	9	clean"
+has "8: ...while the rest are forecast" "$OUT" "pair=7	9	clean"
 call forecast --repo acme/widgets 7 8
-is "8: fewer than two open PRs is a stop" "$RC" 3
+is "8: fewer than two PRs to forecast is no stop: the train still runs" "$RC" 0
 is "8: ...named" "$(val outcome)" too-few
 has "8: ...with the one left out" "$OUT" "left-out=8	state=MERGED"
+lacks "8: ...and no pair" "$OUT" "pair="
 call forecast --repo acme/widgets 7
-is "8: a forecast of one PR is a usage error" "$RC" 64
+is "8: a train of one PR is no stop either" "$RC" 0
+is "8: ...and says the same" "$(val outcome)" too-few
+call forecast --repo acme/widgets
+is "8: a forecast of no PR is a usage error" "$RC" 64
 call forecast --repo acme/widgets 7 7
 is "8: ...and so is one PR named twice" "$RC" 64
 call forecast --repo acme/widgets 7 12
