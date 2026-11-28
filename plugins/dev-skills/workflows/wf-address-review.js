@@ -322,8 +322,10 @@ const PUBLISH_SCHEMA = {
           outcome: { type: "string" },
           replied: { type: "boolean", description: "True ONLY if the reply is ON THE PR when your turn ends. Never what you intended or attempted — and never a record of your API calls either: a reply the publish command skipped as `reply=present`, one of yours already being there, is on the PR, and reporting it false would have the caller read a complete publication as still owing that reply and a later turn post it twice." },
           resolved: { type: "boolean", description: "True ONLY if the thread is RESOLVED on the PR when your turn ends. Never what you intended or attempted, and true likewise for a thread you found already resolved rather than resolving yourself." },
-          rerun: { type: "boolean", description: "On a `ci-failure` entry whose disposition is `flake-rerun`, after a NO-OP push: true ONLY if every distinct run id the lane names (its url's and every one in its instances) is ACCEPTED — by a `gh run rerun` of yours that exited 0, or by an earlier turn's, named as already ordered in the disposition's `detail`. False when any request was rejected or failed, or none was issued. Left out on a push that advanced the branch, where nothing is ordered, and on every other entry. That re-run is the one action the disposition promises, so a completion claim over a flake-rerun lane reporting it false or absent after a no-op push is refused exactly as one over an owed reply that never posted — and the caller reads it BESIDE `rerunAccepted`: true over a list that does not name every run id the lane names is read as the lane still owed on the missing ids, never as accepted." },
-          rerunAccepted: { type: "array", items: { type: "string" }, description: "Beside `rerun` on that same entry: every run id of the lane's that is accepted when your turn ends — the ids whose `gh run rerun` exited 0 this turn PLUS the ids an earlier turn had already ordered — as the bare `<run-id>` digits. The caller records these per id, so a later turn re-orders only the ids still owed rather than meeting an accepted run already re-running; with `rerun` false, this list is what tells the two apart. Empty or absent where none was accepted." },
+          rerun: { type: "boolean", description: "On a `ci-failure` entry whose disposition is `flake-rerun`, after a NO-OP push: true ONLY if every distinct run id the lane names (its url's and every one in its instances) is ACCEPTED — by an `address-review-ci rerun` of yours that answered `outcome=accepted`, or by an earlier turn's, named as already ordered in the disposition's `detail`. False when any request answered anything else, failed, or was never issued — a run still in progress included, which `rerunInProgress` then names so the caller reads it as owed rather than refused. Left out on a push that advanced the branch, where nothing is ordered, and on every other entry. That re-run is the one action the disposition promises, so a completion claim over a flake-rerun lane reporting it false or absent after a no-op push is refused exactly as one over an owed reply that never posted — and the caller reads it BESIDE `rerunAccepted`: true over a list that does not name every run id the lane names is read as the lane still owed on the missing ids, never as accepted." },
+          rerunAccepted: { type: "array", items: { type: "string" }, description: "Beside `rerun` on that same entry: every run id of the lane's that is accepted when your turn ends — the ids whose `address-review-ci rerun` answered `outcome=accepted` this turn PLUS the ids an earlier turn had already ordered — as the bare `<run-id>` digits. The caller records these per id, so a later turn re-orders only the ids still owed rather than meeting an accepted run already re-running; with `rerun` false, this list is what tells the two apart. Empty or absent where none was accepted." },
+          rerunInProgress: { type: "array", items: { type: "string" }, description: "Beside `rerun` on that same entry: every run id of the lane's whose request answered `outcome=in-progress` — the run has not completed, GitHub re-runs nothing of a run until it has, and nothing was asked — as the bare `<run-id>` digits. This is a re-run still OWED, not one refused: it does not abort the publication, the caller accepts a completion claim over it, and it leaves the disposition record naming these ids so the next turn asks again once the run completes. Never an id that was rejected, failed, or never asked about. Empty or absent where there is none." },
+          rerunSuperseded: { type: "array", items: { type: "string" }, description: "Beside `rerun` on that same entry: every run id of the lane's whose request answered `outcome=superseded` — the branch has moved past the run's commit, so nothing was asked and nothing on this head is left to re-run — as the bare `<run-id>` digits. Nothing is owed on such an id. Empty or absent where there is none." },
         },
         required: ["ref", "outcome", "replied", "resolved"],
       },
@@ -967,7 +969,7 @@ Report a STRUCTURED result: set \`published: true\` ONLY if the push and every r
    - \`behind\` → HEAD is a PROPER ANCESTOR of the expected tip: the remote branch is ahead of you, there is nothing of yours to publish, and the lease would have MATCHED and rewound the branch, which is why the script stops ahead of it. Set \`published: false\`, \`aborted: "local behind PR head"\`, and STOP, exactly as for a rejected lease.
    - \`head-moved\` → \`aborted: "head moved"\`; \`rejected\` → git refused the push and every push URL answered without your tip: \`aborted: "lease rejected"\`; \`refused\` → git refused the push although every push URL already shows your tip (a hook said no, or the same commit arrived another way), so the push command did not succeed: \`pushed: false\` and \`aborted: "${PUSH_REFUSED_ABORT}"\`, in exactly those words, since the record this run leaves reads them to say the tips are already on origin; \`wrong-branch\` → \`aborted: "working location moved off the branch"\`; \`no-remote\` → \`aborted: "push remote unmatched"\`; \`dirty\`, \`closed\`, \`fork\` → \`aborted\` with what it said. Each with \`published: false\`, and STOP without pushing — do not guess, and do not reconcile anything to make a push legal.
    - \`unconfirmed\` → some push URL did not show your tip or did not answer, which is a stop rather than a pass: set \`published: false\` and \`aborted: "${PUSH_UNCONFIRMED_ABORT}: <what each URL returned>"\`, taking that evidence from its \`readback=\` lines, one per push URL, the ones that do show your tip included — the phrase LEADS that field and the per-URL evidence rides after it in the SAME one, which is the only field this schema has for the reason: the record this run leaves quotes this field verbatim, and its status line is required to say what each push URL returned. Report \`pushed\`/\`pushedNewCommits\` as what the push COMMAND itself reported (\`push-command=returned\` or \`refused\`) and nothing more: whether the ref MOVED is exactly the fact this read-back failed to establish, so do not set either flag to stand for it in either direction — that abort is what says it is unestablished, and it is read ahead of both.
-3. Re-read unresolved threads after the push (\`gh-review-threads --repo <owner>/<repo> ${packet.pr.number}\`). Do not mutate newly-arrived feedback that was not triaged this run — leave it open and call it out. Then the \`flake-rerun\` lanes among the dispositions below, ONLY where the push was a no-op (\`Everything up-to-date\`): a push that advanced the branch already re-ran every lane, so re-run nothing then. For each, take \`<owner>/<repo>\` and \`<run-id>\` from the lane's details URL (its \`url\`, the \`/<owner>/<repo>/actions/runs/<run-id>\` segment) and from EVERY URL in its \`instances\` where it carries them (attached to the disposition from the gathered lane, so it is the rollup's own list) — a lane the rollup held more than once is one item but several workflow runs, and a re-run of \`url\`'s alone leaves the others red — the repository from the URL, never the checkout's default — and run \`gh run rerun <run-id> --repo <owner>/<repo> --failed\` ONCE PER RUN ID, every distinct id the lane names: several failed jobs of one run share its id and \`--failed\` re-runs them all, and a second request meets a run already re-running. SKIP an id the disposition's \`detail\` names as ALREADY ORDERED — the account of an earlier turn's accepted re-run, replayed from its record — since that run is re-running or has re-run, and a second request meets it; such an id counts as accepted below without a request of yours. Issue the request for EVERY remaining id before judging any: a rejection on one id does not leave the ids after it unordered and unreported. Every \`flake-rerun\` below names such a run: the publishability check admits the kind on no other lane. This run does not wait on the fresh rollup: CI gates the merge, and the next round reads it. Each of those requests is part of this publication's SUCCESS CONTRACT, reported STRUCTURALLY rather than in prose, PER RUN ID: on that lane's \`threadOutcomes\` entry set \`rerunAccepted\` to the list of every run id of the lane's that is accepted — each id whose \`gh run rerun\` exited 0 this turn, plus each already ordered by an earlier turn — as the bare \`<run-id>\` digits, and set \`rerun\` to true ONLY if that list covers EVERY distinct run id the lane names — one request GitHub rejected or that failed (a deleted workflow, a run too old to re-run, an expired token) makes it false, and so does a request you never issued. The caller checks that coverage itself against the ids the gathered lane names, so \`rerun: true\` beside a \`rerunAccepted\` that leaves an id out is read as the lane still owed on that id, not as accepted. Where any request failed, the one action this disposition promised never happened while the lane stays red, so set \`published: false\` and \`aborted: "flake re-run failed: <lane, run id, what gh returned>"\` and STOP here, before step 4: the record this run leaves renders the push as landed and every reply as still owed, and the next turn replays them — ordering only the run ids \`rerunAccepted\` does not carry, which is why an accepted id is reported even beside a rejected one. On a push that ADVANCED the branch nothing is ordered here and both fields are left out: that push re-ran every lane.
+3. Re-read unresolved threads after the push (\`gh-review-threads --repo <owner>/<repo> ${packet.pr.number}\`). Do not mutate newly-arrived feedback that was not triaged this run — leave it open and call it out. Then the \`flake-rerun\` lanes among the dispositions below, ONLY where the push was a no-op (\`Everything up-to-date\`): a push that advanced the branch already re-ran every lane, so re-run nothing then. For each, take the lane's details URL (its \`url\`, whose \`/<owner>/<repo>/actions/runs/<run-id>\` segment names the run) and EVERY URL in its \`instances\` where it carries them (attached to the disposition from the gathered lane, so it is the rollup's own list) — a lane the rollup held more than once is one item but several workflow runs, and a re-run of \`url\`'s alone leaves the others red — and run \`address-review-ci rerun --url <details-url>\` ONCE PER RUN ID, every distinct id the lane names: several failed jobs of one run share its id and one request re-runs them all, and a second request meets a run already re-running. It is the dev-skills plugin's own script, on PATH, a shim onto the \`address-review\` skill's \`ci.sh\`; it reads the run first and takes the repository from the URL, never the checkout's default; where the shell cannot find it, every request FAILED — never a raw \`gh run rerun\` in its place, which cannot tell a run still in progress from a refusal. SKIP an id the disposition's \`detail\` names as ALREADY ORDERED — the account of an earlier turn's accepted re-run, replayed from its record — since that run is re-running or has re-run, and a second request meets it; such an id counts as accepted below without a request of yours. Issue the request for EVERY remaining id before judging any: a rejection on one id does not leave the ids after it unordered and unreported. Read each answer's first line. \`outcome=accepted\` → that run is re-running. \`outcome=in-progress\` (exit 3) → the run has not completed, and GitHub re-runs nothing of a run until it has, so nothing was asked: the re-run is still OWED on that id, which is NOT a failure — do not wait for the run and do not abort. \`outcome=superseded\` (exit 3) → the branch has moved past the run's commit, so nothing was asked and there is nothing to re-run on this head: not a failure either. \`outcome=rejected\`, \`outcome=no-run\`, any other exit, or no \`outcome=\` line → that request FAILED. Every \`flake-rerun\` below names such a run: the publishability check admits the kind on no other lane. This run does not wait on the fresh rollup: CI gates the merge, and the next round reads it. Each of those requests is part of this publication's SUCCESS CONTRACT, reported STRUCTURALLY rather than in prose, PER RUN ID: on that lane's \`threadOutcomes\` entry set \`rerunAccepted\` to the list of every run id of the lane's that is accepted — each id whose request answered \`outcome=accepted\` this turn, plus each already ordered by an earlier turn — as the bare \`<run-id>\` digits, and set \`rerun\` to true ONLY if that list covers EVERY distinct run id the lane names — one request GitHub rejected or that failed (a deleted workflow, a run too old to re-run, an expired token) makes it false, and so does a run still in progress, a superseded one, and a request you never issued. Beside them, set \`rerunInProgress\` to every id that answered \`in-progress\` and \`rerunSuperseded\` to every id that answered \`superseded\`. The caller checks that coverage itself against the ids the gathered lane names, so \`rerun: true\` beside a \`rerunAccepted\` that leaves an id out is read as the lane still owed on that id, not as accepted. An id in \`rerunInProgress\` or \`rerunSuperseded\` does NOT stop this publication: carry on to step 4 with \`rerun\` false on that lane, and say in the Summary's CI section which run's re-run is still owed until it completes, or which run was superseded — the caller accepts your completion over those two lists, and leaves the disposition record naming every in-progress id as owed so the next turn asks again. Where any request FAILED, the one action this disposition promised never happened while the lane stays red, so set \`published: false\` and \`aborted: "flake re-run failed: <lane, run id, what gh returned>"\` and STOP here, before step 4: the record this run leaves renders the push as landed and every reply as still owed, and the next turn replays them — ordering only the run ids \`rerunAccepted\` does not carry, which is why an accepted id is reported even beside a rejected one. On a push that ADVANCED the branch nothing is ordered here and both fields are left out: that push re-ran every lane.
 4. Per-item hygiene for each disposition:
    - \`review-thread\` items: you post no reply and resolve no thread yourself — step 5's command makes those writes from a dispositions file you write here. Give each item ONE line in it, \`<threadId> TAB <action> TAB <reply file>\`: the \`threadId\` exactly as the disposition hands it to you — never re-fetched or re-derived in your own turn; the command refuses, before any write, an id this PR's own thread list does not hold — the action \`resolve\` (reply, then resolve) or \`reply\` (reply, and leave the thread open), and a file holding that reply's body verbatim, one file per thread:
      - actionable-fixed → reply \`Fixed in <sha>: <one line>\`; action \`resolve\`.
@@ -1157,7 +1159,7 @@ function recordPrompt(packet, dispositions, facts) {
   return `Leave this run's disposition record on PR #${packet.pr.number} (branch \`${packet.pr.workingBranch}\`). ${unknown
     ? `${pushCase.lead}: ${facts.why} ${pushCase.claims} — the script words that into the record's header, and every thread entry carries the same reservation.`
     : landed
-      ? `This run's publication stopped with PART OF THIS MAP ALREADY ON THE PR: ${facts.why} So this record says what is on it rather than "not published", and its tips are ${facts.pushState === "advanced" || facts.pushState === "noop"
+      ? `This run's publication ${facts.wentThrough ? "went through with a flake re-run STILL OWED, so this map is on the PR IN PART" : "stopped with PART OF THIS MAP ALREADY ON THE PR"}: ${facts.why} So this record says what is on it rather than "not published", and its tips are ${facts.pushState === "advanced" || facts.pushState === "noop"
         ? "NOT local-only"
         : "still LOCAL-ONLY — replies and resolves land through the API without a push, and this run's own account reports no successful push, so what is on the PR does not put these tips on origin"}, which is how the script words its header for this case. What is named as having reached origin is what the PR CARRIES, whichever run put it there — a reply an earlier run posted counts — so write it as that rather than as an account of this run's own writes.`
       : unconfirmedPush
@@ -3371,11 +3373,11 @@ const isReviewThreadOwed = (d) => !!d && d.type === "review-thread" && d.kind !=
 // names that residual where it names the other thing it cannot see.
 const isResolveOwed = (d) => isReviewThreadOwed(d) && !((d.kind === "push-back" || d.kind === "deferred-to-task") && d.authorIsBot === false);
 // The third thing step 4 owes, on exactly one kind and one push state: a
-// `flake-rerun` lane's re-run — step 3's `gh run rerun`, the only action that
-// disposition orders — after a NO-OP push (`pushed` true, `pushedNewCommits`
+// `flake-rerun` lane's re-run — step 3's `address-review-ci rerun`, the only
+// action that disposition orders — after a NO-OP push (`pushed` true, `pushedNewCommits`
 // not true). A push that advanced the branch re-ran every lane itself, and a
 // run that pushed nothing never reached step 3. Without this, a publisher
-// whose `gh run rerun` was rejected reports the ordinary false/false lane
+// whose re-run was rejected reports the ordinary false/false lane
 // entry — a lane owes neither reply nor resolve — and the completion claim is
 // accepted and the prior record spent while the one thing the disposition
 // promised never happened and the lane stays red. The publisher's own
@@ -3386,7 +3388,7 @@ const rerunOwedOnThisPush = !!publishReport && publishReport.pushed === true && 
 const isRerunOwed = (d) => rerunOwedOnThisPush && !!d && d.type === "ci-failure" && d.kind === "flake-rerun";
 const rerunKeys = workReport.filter(isRerunOwed).map(dispKeyOf);
 // PER RUN ID beneath that lane-level debt: a repeated lane names several
-// workflow runs, and `gh run rerun` accepts one at a time, so an early request
+// workflow runs, and a request accepts one at a time, so an early request
 // accepted and a later one rejected leaves the lane owed while some of its
 // runs are already re-running. The record's standing line names both halves
 // so the next turn orders only the rest — a lane-level "still owed" alone had
@@ -3399,10 +3401,25 @@ const laneRunIds = (d) => {
   if (!gathered) return [];
   return [...new Set([gathered.url, ...(Array.isArray(gathered.instances) ? gathered.instances : [])].map(runIdOf).filter(Boolean))];
 };
-const acceptedRunIds = (d) => {
+const reportedRunIds = (d, field) => {
   const o = accountByKey.get(dispKeyOf(d)) || {};
   const named = new Set(laneRunIds(d));
-  return Array.isArray(o.rerunAccepted) ? [...new Set(o.rerunAccepted.map((x) => String(x).trim()).filter((id) => named.has(id)))] : [];
+  return Array.isArray(o[field]) ? [...new Set(o[field].map((x) => String(x).trim()).filter((id) => named.has(id)))] : [];
+};
+const acceptedRunIds = (d) => reportedRunIds(d, "rerunAccepted");
+// The two answers that ask GitHub nothing and are not refusals. A run still in
+// progress cannot be re-run until it completes, so its id stays OWED and the
+// next turn asks again; a run whose commit the branch has moved past has
+// nothing on this head to re-run, so nothing is owed on it. An id reported
+// under more than one answer is read as the one that asserts most: accepted
+// before in-progress before superseded.
+const awaitedRunIds = (d) => {
+  const accepted = new Set(acceptedRunIds(d));
+  return reportedRunIds(d, "rerunInProgress").filter((id) => !accepted.has(id));
+};
+const supersededRunIds = (d) => {
+  const stronger = new Set([...acceptedRunIds(d), ...awaitedRunIds(d)]);
+  return reportedRunIds(d, "rerunSuperseded").filter((id) => !stronger.has(id));
 };
 // A lane's re-run has LANDED only where the account says so at both levels:
 // `rerun: true` AND `rerunAccepted` naming every run id the gathered lane
@@ -3416,7 +3433,23 @@ const rerunLanded = (d) => {
   const accepted = new Set(acceptedRunIds(d));
   return laneRunIds(d).every((id) => accepted.has(id));
 };
-const owedReruns = workReport.filter((d) => isRerunOwed(d) && !rerunLanded(d)).length;
+// Where a lane's re-run stands, which is what the completion gate and the
+// record both turn on. `refused` is the one standing that contradicts a
+// completion claim: some run id the lane names was rejected, failed, or never
+// asked about. `awaited` is a lane whose every other id is answered and at
+// least one run was still in progress — the publication goes through, and the
+// record carries the re-run as owed. `superseded` owes nothing.
+const rerunStanding = (d) => {
+  if (rerunLanded(d)) return "landed";
+  const awaited = awaitedRunIds(d);
+  const superseded = supersededRunIds(d);
+  const answered = new Set([...acceptedRunIds(d), ...awaited, ...superseded]);
+  if (!laneRunIds(d).every((id) => answered.has(id))) return "refused";
+  return awaited.length ? "awaited" : superseded.length ? "superseded" : "refused";
+};
+const rerunsStanding = (standing) => workReport.filter((d) => isRerunOwed(d) && rerunStanding(d) === standing).length;
+const owedReruns = rerunsStanding("refused");
+const awaitedReruns = rerunsStanding("awaited");
 const partialReruns = workReport.filter((d) => isRerunOwed(d) && !rerunLanded(d) && acceptedRunIds(d).length).length;
 // And its complement, over the same keys: the re-runs the account reports
 // ACCEPTED. A re-run is a write to GitHub like a reply is, so where the
@@ -3427,7 +3460,7 @@ const partialReruns = workReport.filter((d) => isRerunOwed(d) && !rerunLanded(d)
 // lane's "flake re-run ALREADY ORDERED" line never reached the record, and the
 // next turn — the head's rollup still showing the lane red while GitHub
 // re-runs it — ordered the same run again, meeting a run already re-running.
-const acceptedReruns = rerunKeys.length - owedReruns;
+const acceptedReruns = rerunsStanding("landed");
 const owedKeys = workReport.filter(isReviewThreadOwed).map(dispKeyOf);
 const resolveKeys = workReport.filter(isResolveOwed).map(dispKeyOf);
 const owedReplies = owedKeys.filter((k) => !(accountByKey.get(k) || {}).replied).length;
@@ -3488,7 +3521,7 @@ const contradictedByAccount = unpushedClaim || owedReplies || owedResolves || ow
       unpushedClaim ? "it reports that no push command succeeded (`pushed: false`), which no complete publication reports: step 2's push is where publication starts, and an `Everything up-to-date` no-op already reports true" : "",
       owedReplies ? `${owedReplies} of ${owedKeys.length} thread(s) publication owes a reply report that none reached the PR` : "",
       owedResolves ? `${owedResolves} of ${resolveKeys.length} it owes a resolve report the thread still unresolved` : "",
-      owedReruns ? `${owedReruns} of ${rerunKeys.length} flake-rerun lane(s) it owes a re-run after its no-op push report no \`gh run rerun\` accepted for every run id the lane names (\`rerun: true\` with \`rerunAccepted\` covering them) — the one action that disposition promises` : "",
+      owedReruns ? `${owedReruns} of ${rerunKeys.length} flake-rerun lane(s) it owes a re-run after its no-op push report no \`gh run rerun\` accepted for every run id the lane names (\`rerun: true\` with \`rerunAccepted\` covering them), and name no run still in progress or superseded for the rest — the one action that disposition promises` : "",
     ].filter(Boolean).join(", and ")}`
   : "";
 const publicationDefect = !publishClaimed
@@ -3499,6 +3532,12 @@ const publicationDefect = !publishClaimed
       : "it names no `summaryCommentUrl`, so the Summary comment step 7 ends with is not on the PR — or was not reported, which this run cannot tell from the other") ||
     contradictedByAccount;
 const published = publishClaimed && !publicationDefect;
+// A completed publication that still owes a re-run GitHub could not take yet
+// is published — nothing failed, and nothing is left for this run to do — but
+// it is not published IN FULL: the owed re-run has to outlive this run, and
+// the disposition record is the only thing that does. So that one case leaves
+// the record a part-way publication leaves, in place of spending the prior one.
+const publishedInFull = published && !awaitedReruns;
 // Why this run stopped short of a complete publication, in the words the record
 // prints. A report claiming completion has no `aborted` to quote — that field is
 // empty when published — so the claim it could not support is the reason.
@@ -3562,7 +3601,7 @@ const pushUnconfirmed =
   !!publishReport &&
   typeof publishReport.aborted === "string" &&
   publishReport.aborted.toLowerCase().includes(PUSH_UNCONFIRMED_ABORT);
-const landed = published
+const landed = publishedInFull
   ? ""
   : [
       publishReport && publishReport.pushedNewCommits && !pushUnconfirmed ? "the push, which advanced the remote branch" : "",
@@ -3600,12 +3639,13 @@ const pushNoop = !published && !landed && (!!(publishReport && publishReport.pus
 // report one — over the items publication OWES one at all, which is the set
 // `isReviewThreadOwed`/`isResolveOwed` above define, once, for this count and
 // the completion gate both.
-const outstanding = published
+const outstanding = publishedInFull
   ? ""
   : [
       owedReplies ? `${owedReplies} of ${owedKeys.length} thread(s) still owed their reply` : "",
       owedResolves ? `${owedResolves} of ${resolveKeys.length} not resolved` : "",
       owedReruns ? `${owedReruns} of ${rerunKeys.length} flake re-run(s) still owed on the no-op push` : "",
+      awaitedReruns ? `${awaitedReruns} of ${rerunKeys.length} flake re-run(s) owed once a run still in progress completes` : "",
       summaryUrl ? "" : "the Summary comment",
     ].filter(Boolean).join(", ") || "no reply, resolve or Summary comment — publication stopped past all of them, so its reason above is what is left to act on";
 // Where each entry stands, one line per disposition, matched to it by key. The
@@ -3629,10 +3669,14 @@ const standingLine = (d) => {
     if (isRerunOwed(d)) {
       if (rerunLanded(d)) return `${label} — flake re-run ALREADY ORDERED (every run id the lane names accepted) — do not order it again; nothing else is owed on a lane (no thread to reply on or resolve).`;
       const accepted = acceptedRunIds(d);
+      const standing = rerunStanding(d);
+      const alreadyOrdered = accepted.length ? ` Run id(s) ${accepted.join(", ")} are ALREADY ORDERED and accepted, so the next turn orders only the rest — a second request meets a run already re-running.` : "";
+      if (standing === "awaited") return `${label} — its flake re-run is STILL OWED on run id(s) ${awaitedRunIds(d).join(", ")}, and was NOT refused: the run was still in progress, and GitHub re-runs nothing of a run until it has completed, so nothing was asked — ask again once it completes.${alreadyOrdered} Nothing else is owed on a lane (no thread to reply on or resolve).`;
+      if (standing === "superseded") return `${label} — NOTHING is owed on it: run id(s) ${supersededRunIds(d).join(", ")} ran on a commit the branch has since moved past, so nothing was asked and nothing on this head is left to re-run — the lanes to read are the new head's.${alreadyOrdered}`;
       const stillOwed = laneRunIds(d).filter((id) => !accepted.includes(id));
       return accepted.length
         ? `${label} — its flake re-run is STILL OWED on run id(s) ${stillOwed.join(", ") || "(none the gathered lane names — re-read the lane's rollup)"}: run id(s) ${accepted.join(", ")} are ALREADY ORDERED and accepted, so the next turn orders only the rest — a second request meets a run already re-running; nothing else is owed on a lane (no thread to reply on or resolve).`
-        : `${label} — its flake re-run is STILL OWED: the push was a no-op, so step 3's \`gh run rerun\` on every run id the lane names is the one action this disposition promises, and the account does not report it accepted; nothing else is owed on a lane (no thread to reply on or resolve).`;
+        : `${label} — its flake re-run is STILL OWED: the push was a no-op, so step 3's re-run of every run id the lane names is the one action this disposition promises, and the account does not report it accepted; nothing else is owed on a lane (no thread to reply on or resolve).`;
     }
     const why = d && d.type === "standalone"
       ? "a standalone item is addressed in the Summary comment alone, never by a thread reply, and is never resolved as a thread"
@@ -3653,11 +3697,13 @@ const standingLine = (d) => {
       : "resolve NOT owed — a human push-back or deferral is left open unless the maintainer explicitly authorized resolving it; do not resolve it on this record's word";
   return `${label} — ${o && o.replied ? "reply ALREADY POSTED — do not post it again" : "no reply reached the PR — the reply below is still owed"}; ${resolveStanding}.`;
 };
-const perThread = published || !(landed || accountDefect) ? [] : workReport.map(standingLine);
-const publishRecord = published
+const perThread = publishedInFull || !(landed || accountDefect) ? [] : workReport.map(standingLine);
+const publishRecord = publishedInFull
   ? await spendPriorRecord(summaryUrl)
   : await leaveDispositionRecord(
-      `publication did not complete: ${stopReason}${accountDefect
+      published
+        ? `the publication went through, and ${awaitedReruns} flake re-run(s) it owes could not be asked for yet — the run was still in progress, and GitHub re-runs nothing of a run until it has completed — so the re-run is OWED rather than refused, and the next turn asks again once the run completes; what reached origin: ${landed}; what is left to replay: ${outstanding}.`
+        : `publication did not complete: ${stopReason}${accountDefect
         ? ` — and WHAT REACHED ORIGIN IS UNKNOWN: ${accountDefect}. Treat nothing below as posted and nothing as unposted until the PR itself says which.`
         : landed
           ? ` — what reached origin: ${landed}; what is left to replay: ${outstanding}.`
@@ -3671,6 +3717,7 @@ const publishRecord = published
         rounds,
         reviewerPassed: true,
         deviations: cycle.deviations,
+        wentThrough: published,
         landed,
         outstanding,
         pushNoop,
@@ -3731,6 +3778,9 @@ const notes = [
   // see rather than a silent one.
   publishRecord.spentRecord && !publishRecord.spentRecord.posted
     ? `The prior disposition record was not spent (${publishRecord.spentRecord.detail}); one left standing over a published map is replayed by the next run.`
+    : null,
+  published && awaitedReruns
+    ? withRecordNote(`${awaitedReruns} flake re-run(s) are still OWED: the run was still in progress, and GitHub re-runs nothing of a run until it has completed, so nothing was asked. The next run asks again once it completes.`)
     : null,
 ].filter(Boolean);
 return {
