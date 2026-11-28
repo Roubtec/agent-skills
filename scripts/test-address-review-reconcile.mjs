@@ -282,7 +282,7 @@ function check(name, cond, detail) {
 // one too many and is not a way to audit it. Bump it deliberately when adding
 // or removing a check — a scenario that silently stops running is invisible to
 // a suite that only gates on failures.
-const EXPECTED_CHECKS = 312;
+const EXPECTED_CHECKS = 313;
 
 const src = readFileSync(join(workflows, SOURCE), "utf8");
 // The runtime requires `export const meta` as the first statement, which is
@@ -6552,6 +6552,37 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
       /STILL OWED, each run id standing on its own: run id\(s\) 777 are owed with no answer accounting for them/.test(supersededLine) &&
       /Run id\(s\) 779 are owed NOTHING: they ran on a commit the branch has since moved past/.test(supersededLine),
     `${supersededBesideRefused.status}: ${supersededLine.slice(0, 600)}`,
+  );
+  // The stop the brief actually orders: a failed request aborts BEFORE the
+  // replies, so nothing of the map is on the PR. That record keeps no standing
+  // lines, and the brief says so and says the next turn's own request answers.
+  const abortedBeforeReplies = await run(gathered(repeatedPacket), {
+    args: "push no-rebase",
+    cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)],
+    publish: {
+      published: false,
+      aborted: "flake re-run failed: tests / node, run 779, gh: HTTP 403 this workflow run cannot be retried",
+      pushed: true,
+      pushedNewCommits: false,
+      summaryCommentUrl: "",
+      threadOutcomes: [
+        { threadId: "T1", ref: "src/app.ts:12 a-reviewer", outcome: "not reached", replied: false, resolved: false },
+        { lane: ITEM_LANE.lane, ref: ITEM_LANE.lane, outcome: "777 still in progress, 779 rejected", replied: false, resolved: false, rerun: false, rerunInProgress: ["777"] },
+        { lane: ITEM_LANE_ABSENT.lane, ref: ITEM_LANE_ABSENT.lane, outcome: "not reached", replied: false, resolved: false },
+      ],
+    },
+  });
+  const abortedRecord = abortedBeforeReplies.seen.recordPrompts[0] || "";
+  check(
+    "a publication a failed re-run aborts before the replies, an in-progress run id beside the failed one, leaves the nothing-on-the-PR record with no standing line for any entry — and the publish brief bounds its claim to match, naming the next turn's own request as what answers for each id again",
+    abortedBeforeReplies.status === "fixed-publish-failed" &&
+      abortedBeforeReplies.seen.recordPrompts.length === 1 &&
+      /--state not-published --push noop /.test(abortedRecord) &&
+      !/WHERE IT STANDS/.test(abortedRecord) &&
+      !/STILL OWED/.test(abortedRecord) &&
+      /a stop that left nothing there keeps none of it\. Nothing is owed for that: the next turn asks again about every id it is not told is ALREADY ORDERED, and the helper's own answer says afresh which run is still in progress and which is superseded/.test(flakeBrief) &&
+      !/the record then says of each id where it stands/.test(flakeBrief),
+    `${abortedBeforeReplies.status}: ${abortedRecord.split("\n").filter((l) => /thread=tests|--state|WHERE IT STANDS/.test(l)).join(" | ").slice(0, 500)}`,
   );
   const acceptedBesideSuperseded = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, ["777"], { rerunSuperseded: ["779"] }) });
   check(
