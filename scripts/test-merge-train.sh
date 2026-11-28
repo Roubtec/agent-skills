@@ -906,6 +906,8 @@ for sibling in pr-branch.sh ci.sh; do
 	[ -f "$(dirname "$MIRROR")/../address-review/$sibling" ]
 	ok "6: the Codex mirror has the address-review $sibling the helper calls" $?
 done
+[ -f "$(dirname "$MIRROR")/../address-tasks/overlap.sh" ]
+ok "6: ...and the address-tasks overlap.sh" $?
 EMPTY="$WORKDIR/alone/merge-train"
 mkdir -p "$EMPTY"
 cp "$HELPER" "$EMPTY/train.sh"
@@ -1317,6 +1319,80 @@ has "7: the state read down keeps every merge with its basis" "$OUT" "merged=7	h
 is "7: ...and every note" "$(lines '^note=')" 2
 call state --state "$WORKDIR/none"
 is "7: a state file that is not there is a failure" "$RC" 1
+
+# --- 8. forecast --------------------------------------------------------------
+# Three PR heads pushed from the other clone, so this checkout holds none of
+# them: 7 and 8 rewrite the same line, 9 adds a file of its own.
+branch_pr() { # <PR> <branch> <from> <file> <content> → pushes it, writes its facts
+	git -C "$U" checkout -q -b "$2" "$3"
+	commit "$U" "$4" "$5"
+	git -C "$U" push -q origin "$2"
+	facts "$1" pr="$1" branch="$2" head="$(tip "$2" "$U")"
+}
+new_repo
+git -C "$U" fetch -q origin
+branch_pr 7 pa origin/main shared seven
+branch_pr 8 pb origin/main shared eight
+branch_pr 9 pc origin/main nine one
+land m1 one
+MAIN="$(tip main "$U")"
+A="$(tip pa "$U")"
+B="$(tip pb "$U")"
+refs() { git -C "$R" for-each-ref refs/heads refs/tags; git -C "$R" rev-parse HEAD; git -C "$R" status --porcelain; }
+REFS="$(refs)"
+call forecast --repo acme/widgets 7 8 9
+is "8: a forecast with a conflicting pair still exits 0: it is advice" "$RC" 0
+is "8: ...under the worst verdict" "$(val outcome)" conflict
+is "8: ...against the default branch's tip, fetched just now" "$(val base)" "$MAIN"
+has "8: each PR is named with its head and how it meets that tip" "$OUT" "pr=7	head=$A	onto-base=clean"
+has "8: two PRs that rewrite the same line are a conflicting pair" "$OUT" "pair=7	8	conflict"
+has "8: ...with the file" "$OUT" "conflict=7	8	shared"
+has "8: a PR that touches nothing of another's is a clean pair" "$OUT" "pair=7	9	clean
+"
+has "8: ...on both counts" "$OUT" "pair=8	9	clean"
+is "8: ...with no file named for it" "$(lines '^conflict=')" 1
+lacks "8: no commit id stands where a PR number belongs" "$OUT" "pair=$A"
+has "8: the stop is said to be none" "$ERR" "never a reason to leave a PR out"
+is "8: no local branch, tag, HEAD or file of the checkout is touched" "$(refs)" "$REFS"
+[ ! -f "$(git -C "$R" rev-parse --absolute-git-dir)/FETCH_HEAD" ] || ! grep -q "$B" "$(git -C "$R" rev-parse --absolute-git-dir)/FETCH_HEAD"
+ok "8: ...and the heads leave no FETCH_HEAD line" $?
+call forecast --repo acme/widgets 7 9
+is "8: a clean pair alone is a clean forecast" "$(val outcome)" clean
+is "8: ...exit 0" "$RC" 0
+lacks "8: ...with no conflict line" "$OUT" "conflict="
+is "8: ...and nothing on stderr" "$ERR" ""
+branch_pr 10 pd origin/main shared ten
+land shared landed
+call forecast --repo acme/widgets 9 10
+has "8: a PR the default branch has since met is said to conflict with it" "$OUT" "pr=10	head=$(tip pd "$U")	onto-base=conflict"
+has "8: ...in that file" "$OUT" "base-conflict=10	shared"
+has "8: ...which is not the pair's conflict" "$OUT" "pair=9	10	clean"
+branch_pr 11 pe pa eleven one
+call forecast --repo acme/widgets 7 11 9
+has "8: a PR stacked on another is a stacked pair, not a forecast" "$OUT" "pair=7	11	stacked"
+facts 8 pr=8 state=MERGED merged="$MC" head="$B"
+call forecast --repo acme/widgets 7 8 9
+has "8: a listed PR that is not open is left out by name" "$OUT" "left-out=8	state=MERGED"
+lacks "8: ...and out of every pair" "$OUT" "pair=7	8"
+has "8: ...while the others are forecast" "$OUT" "pair=7	9	clean"
+call forecast --repo acme/widgets 7 8
+is "8: fewer than two open PRs is a stop" "$RC" 3
+is "8: ...named" "$(val outcome)" too-few
+has "8: ...with the one left out" "$OUT" "left-out=8	state=MERGED"
+call forecast --repo acme/widgets 7
+is "8: a forecast of one PR is a usage error" "$RC" 64
+call forecast --repo acme/widgets 7 7
+is "8: ...and so is one PR named twice" "$RC" 64
+call forecast --repo acme/widgets 7 12
+is "8: a PR that cannot be read fails the forecast" "$RC" 1
+is "8: ...with nothing on stdout" "$OUT" ""
+facts 12 pr=12 branch=gone head="$H2"
+call forecast --repo acme/widgets 7 12
+is "8: a head the remote does not hold fails it too" "$RC" 1
+has "8: ...saying so" "$ERR" "could not fetch the heads"
+R="$WORKDIR" call forecast --repo acme/widgets 7 9
+is "8: outside a git repository is a failure" "$RC" 1
+has "8: ...that says where to stand" "$ERR" "stand in a checkout"
 
 if [ "$fails" -gt 0 ]; then
 	printf 'merge-train helper test: %d/%d checks FAILED.\n' "$fails" "$checks" >&2

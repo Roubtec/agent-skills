@@ -38,6 +38,7 @@ Carry every such note through the run.
   A conflict whose resolution changes behavior, or a red lane whose fix needs a product or money decision: leave that PR unmerged and say why in the report.
   Abort the rebase first, so the branch stays as the PR has it.
   Mechanical conflicts are yours to resolve: imports, adjacent additions, a renamed neighbor, a regenerated artifact, prose where both sides only added.
+  Resolve them hunk by hunk (`git checkout -m <path>` starts a file over), never by taking a whole side of a file without checking what merged cleanly into it: `rebase-stack`'s `conflict-handling.md`, in the folder beside this skill's, has the rule.
 - **CI failures are yours to chase.**
   Re-run a lane that failed for a flaky or infrastructure reason.
   Push a fix to the PR when the PR caused the failure.
@@ -63,7 +64,10 @@ It prints one line per PR (its `check` outcome, base, `parent=`, head, mergeabil
 An `outcome=unreadable` line is a listed number the survey could not read, and its `reason=` says why.
 A `no-such-pr` is a number the repository has no pull request for (a typo, an issue, another repository's PR): name each to the user before starting, and run the train without it unless they correct it.
 A `gh-failed` is a PR that may well exist and be ready: survey that number again once, and if it is still unreadable, ask the user before starting rather than leave it out.
-From that, and from the diffs where a `shared=` line or a migration calls for a look, work out and tell the user:
+Then run `train.sh -C <checkout> forecast --repo <owner>/<repo> <PR numbers…>` on the PRs the survey read, in any checkout of the repository.
+It trial-merges each open PR's head into `main`'s tip and every pair of them, moving no branch: a `pair=<N> <M> conflict` line is two PRs of which the second to merge will stop its rebase, each `conflict=` line a file they stop in, and each `base-conflict=` line a file a PR already conflicts with `main` in.
+A PR stacked on another is read with its parent's commits in it.
+From both, and from the diffs where a `shared=` line, a forecast conflict or a migration calls for a look, work out and tell the user:
 
 - **Stacks.**
   A PR with a `parent=` waits for that PR to merge.
@@ -73,6 +77,8 @@ From that, and from the diffs where a `shared=` line or a migration calls for a 
   Recognize these from the failure logs: the same lane red on several PRs for one cause outside all of them.
 - **Ordering hazards.**
   Migration timestamps (see *Ordering*), and among the `shared=` files the counters several PRs bump and the generated artifacts several PRs regenerate.
+- **Forecast conflicts.**
+  They are advice for the order and never a reason to leave a PR out: where nothing above decides, the PRs in no conflicting pair go first, and each conflict that is coming gets its resolution planned now, while the user can still say whether it is mechanical.
 - **The plan:** order, which PRs you expect to merge without a fresh CI run, and what you will leave unmerged.
   A PR that is passing on its own will likely pass after rebase, so expect to merge it right after the rebase unless *Merge now or wait* says a fresh run is advisable.
 
@@ -131,6 +137,9 @@ React to each event:
    Run `train.sh -C <worktree> rebase --repo <owner>/<repo> --pr <N> --head <the head check called ready>`.
    `moved` means the PR head is no longer that one: write its new head into the list, whose rollup is the one that counts.
    On `conflict`, resolve it and `git -C <worktree> rebase --continue`, or `git -C <worktree> rebase --abort`, as the ground rules say; the head to push is then the worktree's `HEAD`.
+   One `--continue` can stop again on a later commit, so check the resolutions once the whole rebase has completed: compare `git -C <worktree> diff --stat=200 <the base= of the rebase> HEAD` with `git -C <worktree> diff --stat=200 <the PR's old base> <the before= of the rebase>` file by file, never by their totals.
+   The PR's old base is the `--from` commit where the rebase was given one, and `git -C <worktree> merge-base <before=> <base=>` otherwise.
+   A difference the resolutions do not explain is a hunk dropped or doubled, so stop and look before pushing; one they do explain is, say, a rewritten line that became an inserted one and so counts one deletion fewer.
    Decide whether it needs another CI run (*Merge now or wait*).
    If it does, push and write the new head into the list: it returns to this step when that run is green.
    Otherwise push (nothing to push on `current`) and run `train.sh merge --head <head> --state <state> --basis <what it merges on>`, which waits out the moment after a push when GitHub reports "not mergeable".
@@ -155,7 +164,7 @@ This shortcut needs a repository that lets a not-yet-checked head merge: where b
 A PR **gets a full CI run** when the rebase resolved a conflict in code, when it is a stacked child whose parent just merged, or when what landed since overlaps a risk class the repository reviews conservatively (for example money, auth, migrations, the state of sensitive documents).
 
 The middle ground is often the right one: run the affected checks locally instead of the whole queue.
-That means typecheck, regenerating generated artifacts and checking for drift, the counter or registry tests the overlap could break, and the DB-backed specs for the overlapping area against a throwaway database, if applicable (`pg-dev-up --worktree` where that helper exists).
+That means typecheck, regenerating generated artifacts and checking for drift, the counter or registry tests the overlap could break (a counter both sides raised to the same value merges without a conflict and is still wrong, so a rebase whose `overlap=` lines include a test file runs that suite, conflict or not), and the DB-backed specs for the overlapping area against a throwaway database, if applicable (`pg-dev-up --worktree` where that helper exists).
 Say in the report which PRs merged on local checks and what those checks were.
 
 ### Ordering

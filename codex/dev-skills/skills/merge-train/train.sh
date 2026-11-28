@@ -3,6 +3,7 @@
 #
 # Usage:
 #   train.sh survey --repo <owner>/<repo> <PR>...
+#   train.sh forecast --repo <owner>/<repo> <PR> <PR>...
 #   train.sh check  --repo <owner>/<repo> --pr <N> [--head <oid>] [--lane <identity>]... [--since <time>]
 #   train.sh rebase --repo <owner>/<repo> --pr <N> --head <oid> [--green <oid>] [--from <parent's old tip>]
 #   train.sh push   --repo <owner>/<repo> --pr <N> --expect <head-oid>
@@ -12,7 +13,8 @@
 #   train.sh state  --state <file>
 #
 # `rebase` and `push` run in the PR's worktree: stand in it, or put
-# `-C <worktree>` ahead of the command, as git takes it.
+# `-C <worktree>` ahead of the command, as git takes it. `forecast` runs in
+# any checkout of the repository.
 # `<owner>/<repo>` is the repository the PRs are in; write it
 # `<host>/<owner>/<repo>` where that is not github.com.
 #
@@ -84,6 +86,30 @@
 #         listed PRs' alone. `unlisted=unknown` says those lines are not the
 #         whole set: the listing failed or came back full, or no listed PR
 #         was read to name the default branch.
+# forecast
+#         Which of the listed PRs would conflict, before any of them merges:
+#         a trial merge of each open one's head into the default branch's tip
+#         and of every pair of them, by `overlap.sh` of the `address-tasks`
+#         skill. It fetches that tip as `rebase` does and the heads by commit
+#         id, and touches no local branch, index or working tree.
+#           pr=<N> TAB head=<oid> TAB onto-base=<clean|conflict|merged>
+#                             how that head merges into the tip (`merged`:
+#                             the tip already holds it)
+#           base-conflict=<N> TAB <path>     one per file it conflicts in
+#           pair=<N> TAB <M> TAB <clean|overlap|conflict|stacked>
+#                             `overlap`: the two touch a file in common and
+#                             still merge. `stacked`: one holds the other's
+#                             commits, so there is nothing to forecast
+#           conflict=<N> TAB <M> TAB <path>  one per file the pair conflicts in
+#           left-out=<N> TAB state=<MERGED|CLOSED>   a listed PR that is not open
+#         under `outcome=<clean|overlap|conflict>`, the worst of them, and
+#         `base=<the tip>`. All three exit 0: this is advice for the order,
+#         and a PR that conflicts with every other still goes in some order.
+#         A PR stacked on another is read with its parent's commits in it, so
+#         it shows its parent's conflicts as well as its own.
+#           outcome=too-few   fewer than two of the listed PRs are open
+#         A PR that could not be read, or a head that could not be fetched,
+#         is a failure of the whole forecast.
 # rebase  Brings the worktree's branch level with the PR head where that loses
 #         nothing, pins the default branch's tip, and rebases onto it with
 #         `--no-update-refs --no-rebase-merges`. `--head` is the head whose
@@ -192,9 +218,10 @@
 #         the latest record of every entry still listed, each PR's `green=`,
 #         then every `merged=` and `note=`, after `outcome=state`.
 #
-# The branch mechanics and the rollup reading are not reimplemented here:
-# they are `pr-branch.sh` and `ci.sh` of the `address-review` skill, called
-# from that skill's folder beside this skill's.
+# The branch mechanics, the rollup reading and the trial merges are not
+# reimplemented here: they are `pr-branch.sh` and `ci.sh` of the
+# `address-review` skill and `overlap.sh` of the `address-tasks` skill, called
+# from those skills' folders beside this skill's.
 #
 # Output: `key=value` lines on stdout, `outcome=` first; the explanation of a
 # stop goes to stderr. Exit status: 0 to proceed, 3 on anything else that was
@@ -225,6 +252,7 @@ esac
 SIBLING="$(dirname -- "$SELF")/../address-review"
 PRB="$SIBLING/pr-branch.sh"
 CI="$SIBLING/ci.sh"
+OVERLAP="$(dirname -- "$SELF")/../address-tasks/overlap.sh"
 POLL="${TRAIN_POLL_SECONDS:-5}"
 # How many polls running may fail to read an entry before the watch gives up.
 UNREADABLE_AFTER=5
@@ -242,7 +270,7 @@ fail() {
 }
 usage() {
 	note "$*"
-	sed -n '4,12p' "$SELF" | sed 's/^# \{0,1\}//' >&2
+	sed -n '4,13p' "$SELF" | sed 's/^# \{0,1\}//' >&2
 	exit 64
 }
 stop() { # <outcome> <explanation> [key=value...]
@@ -254,7 +282,7 @@ stop() { # <outcome> <explanation> [key=value...]
 	exit 3
 }
 need_sibling() {
-	[ -f "$1" ] || fail "$1 is missing. This helper uses the address-review skill's scripts, which install in the folder beside this skill's."
+	[ -f "$1" ] || fail "$1 is missing. This helper uses the address-review skill's scripts and the address-tasks skill's overlap.sh, which install in the folders beside this skill's."
 }
 # The value of the first `<key>=` line of a helper's output.
 field() { # key, text
@@ -636,6 +664,85 @@ cmd_survey() {
 	[ "$bad" -gt 0 ] || return 0
 	note "$bad of the listed PRs could not be read: see the \`outcome=unreadable\` lines. The others were surveyed without them."
 	exit 3
+}
+
+cmd_forecast() {
+	parse "$@"
+	[ -z "$PR" ] || usage "forecast takes the PR numbers as plain arguments"
+	local n count=0 seen=" " heads="" map="" left="" open=0 out rc=0 base remote tmp
+	for n in $PRS; do
+		case "$n" in
+		*[!0-9]*) usage "'$n' is not a PR number" ;;
+		esac
+		case "$seen" in
+		*" $n "*) usage "PR #$n is named twice" ;;
+		esac
+		seen="$seen$n "
+		count=$((count + 1))
+	done
+	[ "$count" -ge 2 ] || usage "forecast needs at least two PR numbers"
+	need_sibling "$PRB"
+	need_sibling "$OVERLAP"
+	git rev-parse --git-dir >/dev/null 2>&1 ||
+		fail "this is not a git repository: stand in a checkout of $REPO, or name one with -C. Nothing was forecast."
+	for n in $PRS; do
+		PR="$n"
+		facts "Nothing was forecast."
+		if [ "$F_STATE" != OPEN ]; then
+			left="${left}left-out=$n${TAB}state=$F_STATE
+"
+			continue
+		fi
+		open=$((open + 1))
+		heads="$heads $F_HEAD"
+		map="$map$F_HEAD$TAB$n
+"
+	done
+	if [ "$open" -lt 2 ]; then
+		say "outcome=too-few"
+		printf '%s' "$left"
+		note "fewer than two of the listed PRs are open, so there is no pair to forecast."
+		exit 3
+	fi
+	out="$(bash "$PRB" pin-base --repo "$REPO" --base "$F_DEFAULT")" ||
+		fail "could not fetch '$F_DEFAULT' from $REPO. A stale ref is not a fallback; nothing was forecast."
+	base="$(field base "$out")"
+	remote="$(field remote "$out")"
+	[ -n "$base" ] && [ -n "$remote" ] || fail "the pinned base came back without a commit or a remote. Nothing was forecast."
+	# By commit id, so no ref is written here: the heads are the ones just read.
+	# shellcheck disable=SC2086 # one argument per head
+	git fetch --quiet --no-tags --no-write-fetch-head "$remote" $heads >/dev/null 2>&1 ||
+		fail "could not fetch the heads of the listed PRs from $remote. Nothing was forecast."
+	tmp="$(mktemp -d "${TMPDIR:-/tmp}/train.XXXXXX")" || fail "could not create a temporary directory. Nothing was forecast."
+	# shellcheck disable=SC2064 # expand now: the directory this run made
+	trap "rm -rf '$tmp'" EXIT
+	# shellcheck disable=SC2086 # one argument per head
+	out="$(bash "$OVERLAP" --base "$base" $heads 2>"$tmp/err")" || rc=$?
+	case "$rc" in
+	0 | 3) ;;
+	*)
+		cat "$tmp/err" >&2
+		fail "the trial merges could not be run (overlap.sh failed). Nothing was forecast."
+		;;
+	esac
+	# overlap.sh names each head as it was written, which here is its commit.
+	printf '%s\n' "$out" | MAP="$map" awk -F "$TAB" '
+		BEGIN {
+			OFS = "\t"
+			n = split(ENVIRON["MAP"], m, "\n")
+			for (i = 1; i <= n; i++) if (split(m[i], kv, "\t") == 2) pr[kv[1]] = kv[2]
+		}
+		{
+			eq = index($1, "=")
+			key = substr($1, 1, eq - 1)
+			v = substr($1, eq + 1)
+		}
+		key == "outcome" || key == "base" { print; next }
+		key == "branch" { print "pr=" pr[v], "head=" $2, "onto-base=" $3; next }
+		key == "base-conflict" { $1 = key "=" pr[v]; print; next }
+		key == "pair" || key == "conflict" { $1 = key "=" pr[v]; $2 = pr[$2]; print }'
+	printf '%s' "$left"
+	[ "$rc" = 0 ] || note "some of these PRs do not merge as they stand. Nothing was changed: this is a forecast for the order and for planning the resolutions, never a reason to leave a PR out."
 }
 
 # Is $1 an ancestor of $2? A probe that could not run is neither answer.
@@ -1147,6 +1254,7 @@ command="$1"
 shift
 case "$command" in
 survey) cmd_survey "$@" ;;
+forecast) cmd_forecast "$@" ;;
 check) cmd_check "$@" ;;
 rebase) cmd_rebase "$@" ;;
 push) cmd_push "$@" ;;
