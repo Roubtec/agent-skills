@@ -56,12 +56,13 @@
 #     ```
 #     an excerpt of the code it points at
 #     ```
-# The block ends at `</details>`, a heading, a rule, or the `- **Files
-# reviewed:** …` list that follows it in the heading form. Nothing else is
-# parsed out of a body. A line outside a code fence that mentions both
-# "suppress" and "comment" marks a block as present even where the heading or
-# the entries are not in that shape, so a reviewer that changes its markup
-# reads as `parsed: false` with the review's `url` to open, never as no block.
+# The block ends at `</details>`, a heading, a rule, or a `- **Label:** …`
+# bullet, such as the `- **Files reviewed:** …` list that follows it in the
+# heading form. Nothing else is parsed out of a body. A line outside a code
+# fence that mentions both "suppress" and "comment" marks a block as present
+# even where the heading or the entries are not in that shape, so a reviewer
+# that changes its markup reads as `parsed: false` with the review's `url` to
+# open, never as no block.
 #
 # One limit, which `parsed` does not signal: the block's end is looked for
 # outside code fences only, so any of the lines that end it (`</details>`, a
