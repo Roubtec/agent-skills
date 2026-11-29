@@ -282,7 +282,7 @@ function check(name, cond, detail) {
 // one too many and is not a way to audit it. Bump it deliberately when adding
 // or removing a check — a scenario that silently stops running is invisible to
 // a suite that only gates on failures.
-const EXPECTED_CHECKS = 303;
+const EXPECTED_CHECKS = 304;
 
 const src = readFileSync(join(workflows, SOURCE), "utf8");
 // The runtime requires `export const meta` as the first statement, which is
@@ -5957,6 +5957,15 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
     /`push-back` and `deferred-to-task` on every kind but that one/.test(laneKindsScope.instructions || "") &&
       /A lane takes neither `push-back` nor `deferred-to-task`/.test(laneKindsScope.reviewInstructions || ""),
     `${(laneKindsScope.instructions || "").length} / ${(laneKindsScope.reviewInstructions || "").length} chars`,
+  );
+  // The fixer holds a brief, not the skill folder, and its worktree alone
+  // cannot show a number standing only on another open PR head (task 060a).
+  check(
+    "the fixer brief numbers a deferred-to-task follow-up through the shim's `taken` call, on the PR's own repository, with an incomplete listing reported",
+    /`write-tasks-task-numbers taken --repo <owner>\/<repo>`/.test(laneKindsScope.instructions || "") &&
+      /`outcome=incomplete` \(exit 3\)[^.]*never treated as free[^.]*could not be checked completely/.test(laneKindsScope.instructions || "") &&
+      !/continue the existing sequence/.test(laneKindsScope.instructions || ""),
+    `${(laneKindsScope.instructions || "").length} chars`,
   );
   await rejected({ ...LANE_ENTRY, lane: "deploy / preview" }, "a ci-failure entry naming a lane the gather never reported is unpublishable", /lane was never gathered/);
   await rejected({ ...GREEN_ENTRY, kind: "flake-rerun", detail: "evidence: green on base" }, "a flake re-run ordered on a replayed lane the head shows green is unpublishable — nothing is failing to re-run", /flake re-run on a lane the gather reports as \\"green\\"/, isGreen);
