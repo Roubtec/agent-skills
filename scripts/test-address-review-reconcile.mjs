@@ -3113,7 +3113,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
     const r = await reverifiedBy(after);
     const point = (((r.result || {}).rebase || {}).points || [])[1] || {};
     check(
-      `a pre-push replay whose \`after\` reading is ${what} is re-verified exactly as before`,
+      `a pre-push replay whose \`after\` reading ${what} is re-verified exactly as before`,
       r.status === "fixed-local" && r.seen.cycleCalls.length === 2 && !(r.result.rebase || {}).carriedVerdict && point.carry && point.carry.carried === false && !!point.carry.reason,
       JSON.stringify({ status: r.status, cycles: r.seen.cycleCalls.length, carry: point.carry }),
     );
