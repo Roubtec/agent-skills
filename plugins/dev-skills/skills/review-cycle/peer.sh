@@ -124,7 +124,14 @@
 # `peer-review-run` applies: a verdict line naming issues decides wherever it
 # stands, and a pass counts only unquoted, outside code, with no issue word
 # after it. A review with no such line is forfeited (`garbled output`, or
-# `empty output` for an empty one), also where the helper called it a pass.
+# `empty output` for an empty one), also where the helper called it a pass,
+# unless the helper reports that verdict restated (`verdictRestated`): asked
+# once to restate it, the peer replied, and that reply (`restateFile`) is read
+# by the same rule, for the verdict and nothing else. `review_file` is still
+# the review, and `reason` the helper's, which says the verdict was restated; a
+# restated verdict no line of a readable reply decides is forfeited with reason
+# `helper result reported a restated verdict that no readable restateFile
+# carries`.
 # What the helper called issues stays issues, with its review, unless the
 # review file is empty. A passed review whose evidence proof is missing or
 # wrong becomes forfeited with reason `diff evidence unreadable or proof
@@ -152,6 +159,10 @@ WAIT_DEFAULT=520
 SCHEMA='powbox.peer-review-run/v1'
 HELPER_ABSENT='peer-review-run absent from PATH'
 UNUSABLE_REVIEW='helper result carried no usable reviewFile'
+# Never `garbled output`, which the batch throttle counts as trouble: a restated
+# verdict this script cannot read is a disagreement with the helper, not a sign
+# of a struggling provider.
+RESTATE_UNREAD='helper result reported a restated verdict that no readable restateFile carries'
 JQ_ABSENT='jq absent from PATH, so no peer-review-run result could be read'
 PROOF_ABSENT='diff evidence unreadable or proof absent'
 PEER_PROC_ROOT=/proc
@@ -560,7 +571,7 @@ emit_verdict() { # <passed|issues> <reason> <review file>
 # --- the helper path ---------------------------------------------------------
 
 run_helper() { # returns 0 when it emitted a result, 1 when the direct launch must take over
-	local out="$ADIR/peer-review-run.out" err="$ADIR/peer-review-run.stderr" rc last outcome reason review seen
+	local out="$ADIR/peer-review-run.out" err="$ADIR/peer-review-run.stderr" rc last outcome reason review restated restate seen
 	R_PATH=helper
 	# shellcheck disable=SC2086 # BUDGET is a fixed flag list, split on purpose
 	if [ -n "$MODEL" ]; then
@@ -587,6 +598,8 @@ run_helper() { # returns 0 when it emitted a result, 1 when the direct launch mu
 	outcome="$(printf '%s' "$last" | jq -r '.outcome')"
 	reason="$(printf '%s' "$last" | jq -r '.reason // ""')"
 	review="$(printf '%s' "$last" | jq -r '.reviewFile // ""')"
+	restated="$(printf '%s' "$last" | jq -r '.verdictRestated == true')"
+	restate="$(printf '%s' "$last" | jq -r '.restateFile // ""')"
 	R_MODEL="$(printf '%s' "$last" | jq -r '.model | if . == null then "null" else tostring end')"
 	R_EFFORT="$(printf '%s' "$last" | jq -r '.effort | if . == null then "null" else tostring end')"
 	R_PIN=held
@@ -595,7 +608,14 @@ run_helper() { # returns 0 when it emitted a result, 1 when the direct launch mu
 	case "$outcome" in
 	passed | issues)
 		if [ -n "$review" ] && [ -f "$review" ] && [ -r "$review" ]; then
-			seen="$(verdict_of "$review")"
+			# The restate reply supplies the verdict and nothing else: the
+			# emptiness check, the basis and the evidence proof read the review.
+			seen=""
+			if [ "$restated" != true ]; then
+				seen="$(verdict_of "$review")"
+			elif [ -f "$restate" ] && [ -r "$restate" ]; then
+				seen="$(verdict_of "$restate")"
+			fi
 			if ! grep -q '[^[:space:]]' "$review" 2>/dev/null; then
 				emit forfeited 'empty output'
 			elif [ "$outcome" = issues ]; then
@@ -605,6 +625,8 @@ run_helper() { # returns 0 when it emitted a result, 1 when the direct launch mu
 				emit_verdict passed "$reason" "$review"
 			elif [ "$seen" = issues ]; then
 				emit_verdict issues '' "$review"
+			elif [ "$restated" = true ]; then
+				emit forfeited "$RESTATE_UNREAD"
 			else
 				emit forfeited 'garbled output'
 			fi
