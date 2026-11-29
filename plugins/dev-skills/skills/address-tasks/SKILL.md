@@ -193,6 +193,8 @@ For each task `T`, the moment it is ready:
    If the branch already exists from an interrupted prior run, attach it (second form) instead of creating it with `-b`.
    If a `wt-enter <slug> <branch> <base>` helper is on PATH, prefer it — it encodes exactly these checks and prints the worktree's absolute path.
    Use a stable, collision-free slug per task (e.g. the task number + short name).
+   Name the branch `task/<number>-<short-name>` wherever the task has a number, the number written as the task file writes it (`task/042-retry-backoff` for `042-retry-backoff.md`), so anyone browsing the repository's branches sees which task each one implements.
+   This is a convention rather than a rule: a branch name the user or the repository's own convention asks for wins, and a task without a number takes a plain descriptive name.
    The worktree's absolute path is what you hand to that task's subagents.
 
 2. **Run the task's loop.**
