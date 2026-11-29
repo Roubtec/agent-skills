@@ -282,7 +282,7 @@ function check(name, cond, detail) {
 // one too many and is not a way to audit it. Bump it deliberately when adding
 // or removing a check — a scenario that silently stops running is invisible to
 // a suite that only gates on failures.
-const EXPECTED_CHECKS = 313;
+const EXPECTED_CHECKS = 343;
 
 const src = readFileSync(join(workflows, SOURCE), "utf8");
 // The runtime requires `export const meta` as the first statement, which is
@@ -315,9 +315,9 @@ const prefix = src.slice(0, cut).replace(/^export const meta/m, "const meta");
 // scenario cannot reach: what the gather must hand over with a prior record, and
 // what the publisher must report about what actually reached the PR. Both are
 // read as the objects they are rather than by grepping the source.
-const { gatherPrompt, publishPrompt, rebasePrompt, recordPrompt, PACKET_SCHEMA, PUBLISH_SCHEMA } = new Function(
+const { gatherPrompt, publishPrompt, rebasePrompt, rebaseFactsPrompt, recordPrompt, readRebaseFacts, rebaseCarry, PACKET_SCHEMA, PUBLISH_SCHEMA } = new Function(
   "args",
-  `"use strict";\n${prefix}\nreturn { gatherPrompt, publishPrompt, rebasePrompt, recordPrompt, PACKET_SCHEMA, PUBLISH_SCHEMA };`,
+  `"use strict";\n${prefix}\nreturn { gatherPrompt, publishPrompt, rebasePrompt, rebaseFactsPrompt, recordPrompt, readRebaseFacts, rebaseCarry, PACKET_SCHEMA, PUBLISH_SCHEMA };`,
 )("");
 
 // Reaching the nested cycle ends the scenario: everything past the gate is
@@ -367,6 +367,12 @@ const REBASE_REPLAY = {
 // The full OID a scenario's gather reports for the PR's base ref. Under
 // `no-rebase` this is the run's review base — nothing rebased to pin one.
 const GATHERED_BASE_OID = "9988776655443322110099887766554433221100";
+// What the read-only deputy ahead of each point relays when a scenario scripts
+// nothing: NO answer. That is the path every scenario written before the facts
+// existed now takes — the point is delegated to the rebaser exactly as it was
+// then — so each keeps meaning what it meant, and the scenarios that drive an
+// answer script one through `opts.facts`.
+const FACTS_UNSCRIPTED = { ran: false, exitStatus: -1, stdout: "", detail: "this scenario scripts no rebase-facts answer" };
 
 // A deviation from a locked decision, in the shape `wf-review-cycle` reports
 // one: a STRING, which the cycle matches by exact text and has every later pass
@@ -513,11 +519,29 @@ const CYCLE_PASS_NO_COMMIT_RECORD = { ...CYCLE_PASS, recordOnly: NO_COMMIT_FLAKE
 // tree.
 const WORKTREE_PATH = "/w/.worktrees/c/pr-42";
 async function run(packet, opts = {}) {
-  const seen = { agentLabels: [], cycleOpts: null, cycleCalls: [], rebasePrompts: [], publishPrompts: [], recordPrompts: [], spendPrompts: [], reclaimPrompts: [] };
+  const seen = { agentLabels: [], cycleOpts: null, cycleCalls: [], rebasePrompts: [], factsPrompts: {}, validatePrompts: {}, publishPrompts: [], recordPrompts: [], spendPrompts: [], reclaimPrompts: [] };
   const agent = async (prompt, aopts) => {
     const label = (aopts && aopts.label) || "";
     seen.agentLabels.push(label);
     if (label === "gather") return packet;
+    // The rebase-facts readings, keyed `pre-fix`, `pre-push` and
+    // `after-pre-push`: a scripted relay, or an Error the deputy throws.
+    if (label.startsWith("facts-")) {
+      const key = label.slice("facts-".length);
+      seen.factsPrompts[key] = prompt;
+      const scripted = opts.facts && Object.prototype.hasOwnProperty.call(opts.facts, key) ? opts.facts[key] : FACTS_UNSCRIPTED;
+      if (scripted instanceof Error) throw scripted;
+      return scripted;
+    }
+    // The validation this run delegates where a rebaser's own carry is not
+    // confirmed, keyed by point; a scenario that scripts none sees it throw.
+    if (label.startsWith("validate-")) {
+      const point = label.slice("validate-".length);
+      seen.validatePrompts[point] = prompt;
+      const scripted = opts.validations && Object.prototype.hasOwnProperty.call(opts.validations, point) ? opts.validations[point] : new Error("this scenario scripts no validation");
+      if (scripted instanceof Error) throw scripted;
+      return scripted;
+    }
     if (label.startsWith("rebase-")) {
       seen.rebasePrompts.push(prompt);
       const point = label.slice("rebase-".length);
@@ -997,7 +1021,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   const localAhead = await run(gathered(zi));
   check(
     "a zero-item run whose unchanged local tip is not the recorded PR head takes the zero-item path into the cycle",
-    localAhead.status === "reached-cycle" && localAhead.seen.agentLabels.join(",") === "gather,rebase-pre-fix",
+    localAhead.status === "reached-cycle" && localAhead.seen.agentLabels.join(",") === "gather,facts-pre-fix,rebase-pre-fix",
     `status: ${localAhead.status}; labels: ${localAhead.seen.agentLabels.join(",")}`,
   );
   check(
@@ -1041,7 +1065,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   const ziPublishBrief = ziPublished.seen.publishPrompts[0] || "";
   check(
     "a zero-item push run runs both rebase points, one empty cycle, and publication, and publishes",
-    ziPublished.status === "fixed-published" && ziPublished.seen.agentLabels.join(",") === "gather,rebase-pre-fix,rebase-pre-push,publish" && ziPublished.seen.cycleCalls.length === 1,
+    ziPublished.status === "fixed-published" && ziPublished.seen.agentLabels.join(",") === "gather,facts-pre-fix,rebase-pre-fix,facts-pre-push,rebase-pre-push,publish" && ziPublished.seen.cycleCalls.length === 1,
     JSON.stringify({ status: ziPublished.status, labels: ziPublished.seen.agentLabels }),
   );
   check(
@@ -2201,7 +2225,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   const clean = await run(gathered(withWork));
   check(
     "a default run delegates the pre-fix rebase, after the gather and before the cycle",
-    clean.status === "reached-cycle" && clean.seen.agentLabels.join(",") === "gather,rebase-pre-fix",
+    clean.status === "reached-cycle" && clean.seen.agentLabels.join(",") === "gather,facts-pre-fix,rebase-pre-fix",
     JSON.stringify(clean.seen.agentLabels),
   );
   check(
@@ -2515,7 +2539,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "a rebase TARGET whose branch name contains `no-rebase` does not opt the run out of rebasing",
     targetNamedNoRebase.status === "reached-cycle" &&
-      targetNamedNoRebase.seen.agentLabels.join(",") === "gather,rebase-pre-fix" &&
+      targetNamedNoRebase.seen.agentLabels.join(",") === "gather,facts-pre-fix,rebase-pre-fix" &&
       /The target is `feature\/no-rebase`, named outright/.test(targetNamedNoRebase.seen.rebasePrompts[0] || ""),
     JSON.stringify({ labels: targetNamedNoRebase.seen.agentLabels, brief: (targetNamedNoRebase.seen.rebasePrompts[0] || "").slice(0, 120) }),
   );
@@ -2605,7 +2629,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "a passing cycle is followed by the pre-push point, and a no-op there needs no second cycle",
     noopSecond.status === "fixed-local" &&
-      noopSecond.seen.agentLabels.join(",") === "gather,rebase-pre-fix,rebase-pre-push,record" &&
+      noopSecond.seen.agentLabels.join(",") === "gather,facts-pre-fix,rebase-pre-fix,facts-pre-push,rebase-pre-push,record" &&
       noopSecond.seen.cycleCalls.length === 1,
     JSON.stringify({ status: noopSecond.status, labels: noopSecond.seen.agentLabels, cycles: noopSecond.seen.cycleCalls.length }),
   );
@@ -2963,6 +2987,288 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
       (r.roundsByCycle || {}).reverification === CYCLE_REVERIFIED.rounds,
     JSON.stringify({ rounds: r.rounds, roundsByCycle: r.roundsByCycle }),
   );
+}
+
+// --- The rebase facts each point starts from (task 063a) ---------------------
+// Both points now start from `review-cycle-rebase-facts before`, read by a
+// read-only deputy and relayed verbatim, and the script decides on the parsed
+// answer: `outcome=noop` spawns no rebaser, and at the pre-push point a replay
+// whose own `after` reading answers `outcome=carry` keeps the verdict that
+// passed rather than buying a second cycle. Both switch checks OFF, so the
+// Review plan's question is driven both ways: no skip without the helper's
+// `noop`, no carry without its `carry`, and every deputy failure on either path
+// landing on the behaviour the run had before the helper — delegated, and
+// re-verified.
+{
+  const TIP = "a1".repeat(20);
+  const ONTO = "b2".repeat(20);
+  const FORK = "c3".repeat(20);
+  const NEW_TIP = "d4".repeat(20);
+  const relay = (lines, exitStatus = 0, extra = {}) => ({ ran: true, exitStatus, stdout: `${lines.join("\n")}\n`, ...extra });
+  const NOOP_LINES = ["outcome=noop", `branch=${TIP}`, `onto=${ONTO}`, `fork-point=${ONTO}`, "replay=0", "merges=0", "onto-ahead=0", "paths=disjoint"];
+  const FACTS_NOOP = relay(NOOP_LINES);
+  const REPLAY_LINES = ["outcome=replay", `branch=${TIP}`, `onto=${ONTO}`, `fork-point=${FORK}`, "replay=2", "merges=0", "onto-ahead=3", "paths=disjoint", "onto-path=docs/changelog.md"];
+  // Judged, as the pre-push brief asks: the one file under the branch is prose.
+  const FACTS_REPLAY = relay(REPLAY_LINES, 0, { reachesBeyond: false, reachesBeyondWhy: "only the changelog moved" });
+  const AFTER_LINES = (outcome, extra) => [`outcome=${outcome}`, `old-base=${FORK}`, `old-tip=${TIP}`, `new-base=${ONTO}`, `new-tip=${NEW_TIP}`, ...extra, "old-commits=2", "new-commits=2", "paths=disjoint", "onto-path=docs/changelog.md"];
+  const AFTER_CARRY = relay(AFTER_LINES("carry", ["identical=yes"]));
+  const AFTER_VERIFY = relay(AFTER_LINES("verify", ["identical=no", "reason=patch", `differs=${"e5".repeat(20)}\t${"f6".repeat(20)}`]), 3);
+  const RECOVERY = { recoveryRef: "refs/pre-rebase/feature/x/20260809-121314", recoveryTip: TIP };
+  // A rebaser handed those facts: it rebased onto the pinned OID it was given.
+  const REPLAY_VALIDATED = { ok: true, halted: false, noop: false, effectiveBase: ONTO, before: TIP, after: NEW_TIP, ...RECOVERY, validationPassed: true, detail: "replayed 2 commits; build and tests passed" };
+  const REPLAY_CARRIED = { ...REPLAY_VALIDATED, validationPassed: false, validationCarried: true, carryAnswer: AFTER_CARRY.stdout, detail: "replayed 2 commits; validation carried on outcome=carry" };
+  const VALIDATED = { validationPassed: true, detail: "build and tests passed" };
+  const withWork = { reconcile: { outcome: "work" }, items: [ITEM] };
+  const labelsOf = (r) => r.seen.agentLabels.join(",");
+
+  // A base that has not moved: no rebaser at either point.
+  const unmoved = await run(gathered(withWork), { args: "push", cycles: [CYCLE_PASS], facts: { "pre-fix": FACTS_NOOP, "pre-push": FACTS_NOOP } });
+  check(
+    "a run whose base has not moved spawns no rebaser at either point, and publishes on the one cycle",
+    unmoved.status === "fixed-published" && labelsOf(unmoved) === "gather,facts-pre-fix,facts-pre-push,publish" && unmoved.seen.rebasePrompts.length === 0 && unmoved.seen.cycleCalls.length === 1,
+    JSON.stringify({ status: unmoved.status, labels: unmoved.seen.agentLabels, cycles: unmoved.seen.cycleCalls.length }),
+  );
+  const unmovedPoints = ((unmoved.result || {}).rebase || {}).points || [];
+  check(
+    "and its result says each point was skipped on the helper's proof, with `onto=` as the effective base the cycle is bounded by",
+    unmovedPoints.length === 2 &&
+      unmovedPoints.every((p) => p.skipped === true && p.noop === true && p.effectiveBase === ONTO && p.facts && p.facts.outcome === "noop" && p.facts.answer === FACTS_NOOP.stdout && /outcome=noop/.test(p.detail) && p.detail.includes(`fork-point=${ONTO}`)) &&
+      unmoved.seen.cycleCalls[0].opts.base === ONTO &&
+      unmoved.result.pr.rebased === false,
+    JSON.stringify({ points: unmovedPoints, base: unmoved.seen.cycleCalls[0] && unmoved.seen.cycleCalls[0].opts.base }),
+  );
+
+  // The proof is the helper's own lines. Each of these is refused, and the
+  // point is delegated as it was before the helper existed.
+  for (const [what, reply] of [
+    ["a `noop` beside an exit status the helper never gives it", { ...FACTS_NOOP, exitStatus: 3 }],
+    ["a `noop` whose fork point is not `onto=`", relay(NOOP_LINES.map((l) => (l.startsWith("fork-point=") ? `fork-point=${FORK}` : l)))],
+    ["a `noop` with a line the reader does not know", relay([...NOOP_LINES, "note=looks fine to me"])],
+    ["a `noop` naming an abbreviated commit", relay(NOOP_LINES.map((l) => (l.startsWith("onto=") ? "onto=b2b2b2b" : l)))],
+    ["a deputy that threw", new Error("facts deputy crashed")],
+  ]) {
+    const refused = await run(gathered(withWork), { facts: { "pre-fix": reply } });
+    check(
+      `${what} skips nothing: the pre-fix point is delegated as before`,
+      refused.status === "reached-cycle" && labelsOf(refused) === "gather,facts-pre-fix,rebase-pre-fix" && !/verified this turn/.test(refused.seen.rebasePrompts[0] || ""),
+      JSON.stringify({ status: refused.status, labels: refused.seen.agentLabels }),
+    );
+  }
+
+  // A replay at the FIRST point: the rebaser is handed the facts and the pinned
+  // commit, and nothing there carries — no verdict has been rendered yet.
+  const preFixReplay = await run(gathered(withWork), { facts: { "pre-fix": FACTS_REPLAY }, rebases: { "pre-fix": REPLAY_VALIDATED } });
+  const preFixBrief = preFixReplay.seen.rebasePrompts[0] || "";
+  check(
+    "a replay's facts reach the rebaser verbatim, marked verified this turn, with the pinned commit in place of a fetch — and the first point offers no carry",
+    preFixReplay.status === "reached-cycle" &&
+      preFixBrief.includes("The facts of this point — verified this turn.") &&
+      preFixBrief.includes(FACTS_REPLAY.stdout.trim()) &&
+      preFixBrief.includes(`git rev-parse --verify ${ONTO}^{commit}`) &&
+      preFixBrief.includes("fetch NOTHING for it") &&
+      !/git fetch /.test(preFixBrief) &&
+      !/MAY be carried/.test(preFixBrief) &&
+      labelsOf(preFixReplay) === "gather,facts-pre-fix,rebase-pre-fix" &&
+      preFixReplay.seen.cycleCalls[0].opts.base === ONTO,
+    JSON.stringify({ status: preFixReplay.status, labels: preFixReplay.seen.agentLabels, brief: preFixBrief.slice(0, 160) }),
+  );
+
+  // The carry: the pre-push replay's own `after` reading answers `carry`.
+  const carried = await run(gathered(withWork), {
+    args: "push",
+    cycles: [CYCLE_PASS],
+    facts: { "pre-fix": FACTS_NOOP, "pre-push": FACTS_REPLAY, "after-pre-push": AFTER_CARRY },
+    rebases: { "pre-push": REPLAY_CARRIED },
+  });
+  check(
+    "a pre-push replay the helper answers `carry` for publishes on the verdict already passed, with no second cycle and no post-rebase validation",
+    carried.status === "fixed-published" && carried.seen.cycleCalls.length === 1 && labelsOf(carried) === "gather,facts-pre-fix,facts-pre-push,rebase-pre-push,facts-after-pre-push,publish",
+    JSON.stringify({ status: carried.status, labels: carried.seen.agentLabels, cycles: carried.seen.cycleCalls.length, detail: (carried.result || {}).detail }),
+  );
+  const carriedVerdict = ((carried.result || {}).rebase || {}).carriedVerdict || {};
+  check(
+    "and the result names the tip the verdict was rendered on, the tip it was carried to, and the answer it was carried on",
+    carriedVerdict.point === "pre-push" && carriedVerdict.renderedOn === TIP && carriedVerdict.carriedTo === NEW_TIP && carriedVerdict.answer === AFTER_CARRY.stdout && carried.result.pr.rebased === true,
+    JSON.stringify(carriedVerdict),
+  );
+  const carriedPublish = carried.seen.publishPrompts[0] || "";
+  check(
+    "and the summary comment the push run writes is told to say so, with both tips and the answer",
+    carriedPublish.includes("## Verdict carried across the pre-push rebase") &&
+      carriedPublish.includes("plus the carried-verdict section defined below") &&
+      carriedPublish.includes(`"renderedOn": "${TIP}"`) &&
+      carriedPublish.includes(`"carriedTo": "${NEW_TIP}"`) &&
+      carriedPublish.includes('"outcome=carry"'),
+    carriedPublish.slice(carriedPublish.indexOf("## Verdict carried"), carriedPublish.indexOf("## Verdict carried") + 300),
+  );
+  const afterCommand = `review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" after --old-base ${FORK} --old-tip ${TIP} --new-base ${ONTO}`;
+  const carriedBrief = carried.seen.rebasePrompts[0] || "";
+  check(
+    "the pre-push rebaser is told its validation may be carried by the very `after` command this run then reads for itself",
+    carriedBrief.includes("MAY be carried") && carriedBrief.includes(afterCommand) && /`validationCarried` and `carryAnswer`/.test(carriedBrief) && (carried.seen.factsPrompts["after-pre-push"] || "").includes(afterCommand),
+    JSON.stringify({ brief: carriedBrief.includes(afterCommand), reading: (carried.seen.factsPrompts["after-pre-push"] || "").slice(0, 120) }),
+  );
+  check(
+    "and the publisher is told to cite each commit by its replayed counterpart, by position in the two ranges the carry pairs, and to post no pre-replay SHA but the carried section's tips and answer",
+    carriedVerdict.oldBase === FORK &&
+      carriedVerdict.newBase === ONTO &&
+      carriedPublish.includes(`at the same position in \`git rev-list --reverse ${ONTO}..${NEW_TIP}\` that the cited one holds in \`git rev-list --reverse ${FORK}..${TIP}\``) &&
+      carriedPublish.includes(`with \`${FORK}\` itself standing for \`${ONTO}\``) &&
+      carriedPublish.includes("Post no pre-replay SHA outside this section's two tips and quoted answer."),
+    JSON.stringify({ oldBase: carriedVerdict.oldBase, newBase: carriedVerdict.newBase }),
+  );
+  const SHARED_LINES = REPLAY_LINES.map((l) => (l === "paths=disjoint" ? "paths=shared" : l)).concat("shared=docs/changelog.md");
+  const sharedBrief = (await run(gathered(withWork), { cycles: [CYCLE_PASS, CYCLE_REVERIFIED], facts: { "pre-fix": FACTS_NOOP, "pre-push": relay(SHARED_LINES, 0, { reachesBeyond: false, reachesBeyondWhy: "only the changelog moved" }) }, rebases: { "pre-push": REPLAY_VALIDATED } })).seen.rebasePrompts[0] || "";
+  check(
+    "a carry offered over facts whose base changed a file the branch touches rests on the files' judgement, and only `outcome=carry` is said to mean a base that changed none of the branch's files",
+    sharedBrief.includes("paths=shared") &&
+      sharedBrief.includes("This point's validation MAY be carried: this run judged each file the base changed and found none reaching beyond itself.") &&
+      sharedBrief.includes("`outcome=carry` — every replayed commit patch-identical, whitespace included, over a base that changed none of this branch's files —"),
+    sharedBrief.slice(sharedBrief.indexOf("6. **Validate"), sharedBrief.indexOf("6. **Validate") + 400),
+  );
+  const plainPrePushBrief = rebasePrompt("pre-push", gathered(withWork), "main", false, null, false);
+  check(
+    "the carry-offered pre-push brief promises a following verdict only where its validation is not carried, and the brief offering none keeps its sentence",
+    carriedBrief.includes("Where step 6 carries this point's validation, the verdict already rendered is carried to the replayed tree; otherwise the replay is reviewed again") &&
+      !carriedBrief.includes("about to be reviewed and pushed") &&
+      plainPrePushBrief.includes("the branch is about to be reviewed and pushed, so this lands them on the base as it stands NOW — the diff a reviewer reads"),
+    carriedBrief.slice(carriedBrief.indexOf("This is the SECOND"), carriedBrief.indexOf("This is the SECOND") + 200),
+  );
+
+  // `verify`, and every way of having no usable answer, behind a rebaser that
+  // carried its validation on its own reading: the replay is validated by this
+  // run and re-verified as before.
+  const reverifiedBy = (after) =>
+    run(gathered(withWork), { cycles: [CYCLE_PASS, CYCLE_REVERIFIED], facts: { "pre-fix": FACTS_NOOP, "pre-push": FACTS_REPLAY, "after-pre-push": after }, rebases: { "pre-push": REPLAY_CARRIED }, validations: { "pre-push": VALIDATED } });
+  for (const [what, after] of [
+    ["answers `verify`", AFTER_VERIFY],
+    ["returns no answer", FACTS_UNSCRIPTED],
+    ["throws", new Error("after deputy crashed")],
+    ["answers `carry` beside exit status 3", { ...AFTER_CARRY, exitStatus: 3 }],
+    ["answers `carry` about another replay", relay(AFTER_LINES("carry", ["identical=yes"]).map((l) => (l.startsWith("old-tip=") ? `old-tip=${"9a".repeat(20)}` : l)))],
+    ["answers `carry` over other files than the ones judged", relay([...AFTER_LINES("carry", ["identical=yes"]), "onto-path=package.json"])],
+  ]) {
+    const r = await reverifiedBy(after);
+    const point = (((r.result || {}).rebase || {}).points || [])[1] || {};
+    check(
+      `a pre-push replay whose \`after\` reading ${what} is validated by this run and re-verified exactly as before`,
+      r.status === "fixed-local" &&
+        r.seen.cycleCalls.length === 2 &&
+        !(r.result.rebase || {}).carriedVerdict &&
+        point.carry && point.carry.carried === false && !!point.carry.reason &&
+        point.validation && point.validation.validationPassed === true &&
+        (r.seen.validatePrompts["pre-push"] || "").includes(`(${point.carry.reason})`) &&
+        labelsOf(r).indexOf("validate-pre-push") > labelsOf(r).indexOf("facts-after-pre-push"),
+      JSON.stringify({ status: r.status, labels: r.seen.agentLabels, cycles: r.seen.cycleCalls.length, carry: point.carry, validation: point.validation }),
+    );
+  }
+  // A rebaser that validated takes no `after` reading: nothing it reported
+  // switched a check off.
+  const validatedOnly = await run(gathered(withWork), { cycles: [CYCLE_PASS, CYCLE_REVERIFIED], facts: { "pre-fix": FACTS_NOOP, "pre-push": FACTS_REPLAY, "after-pre-push": AFTER_CARRY }, rebases: { "pre-push": REPLAY_VALIDATED } });
+  check(
+    "a pre-push rebaser that validated takes no `after` reading and is re-verified exactly as before",
+    validatedOnly.status === "fixed-local" && validatedOnly.seen.cycleCalls.length === 2 && !labelsOf(validatedOnly).includes("facts-after-pre-push") && !(validatedOnly.result.rebase || {}).carriedVerdict,
+    JSON.stringify({ status: validatedOnly.status, labels: validatedOnly.seen.agentLabels, cycles: validatedOnly.seen.cycleCalls.length }),
+  );
+  // A validation that RAN and failed is never overridden by a carry.
+  const failedValidation = await run(gathered(withWork), { args: "push", cycles: [CYCLE_PASS], facts: { "pre-fix": FACTS_NOOP, "pre-push": FACTS_REPLAY, "after-pre-push": AFTER_CARRY }, rebases: { "pre-push": { ...REPLAY_VALIDATED, validationPassed: false, detail: "replayed 2 commits; tests failed" } } });
+  check(
+    "a validation that ran and failed stops the run whatever the `after` reading would answer: none is taken and nothing is published",
+    failedValidation.status === "rebase-validation-failed" && !labelsOf(failedValidation).includes("facts-after-pre-push") && !labelsOf(failedValidation).includes("publish") && /tests failed/.test((failedValidation.result || {}).detail || ""),
+    JSON.stringify({ status: failedValidation.status, labels: failedValidation.seen.agentLabels, detail: (failedValidation.result || {}).detail }),
+  );
+
+  // Where no agent judged the files under the branch, or one judged a change
+  // there to reach beyond itself, nothing is carried and nothing is offered:
+  // the rebaser validates regardless and no `after` reading is spent.
+  for (const [what, facts] of [
+    ["judged a change under the branch to reach beyond its own file", { ...FACTS_REPLAY, reachesBeyond: true, reachesBeyondWhy: "package.json bumped a dependency" }],
+    ["reported no judgement at all", { ...FACTS_REPLAY, reachesBeyond: undefined }],
+  ]) {
+    const r = await run(gathered(withWork), { cycles: [CYCLE_PASS, CYCLE_REVERIFIED], facts: { "pre-fix": FACTS_NOOP, "pre-push": facts, "after-pre-push": AFTER_CARRY }, rebases: { "pre-push": REPLAY_VALIDATED } });
+    check(
+      `a facts deputy that ${what} carries nothing: no carry is offered, no \`after\` reading is taken, and the replay is re-verified`,
+      r.status === "fixed-local" && r.seen.cycleCalls.length === 2 && !labelsOf(r).includes("facts-after-pre-push") && !/MAY be carried/.test(r.seen.rebasePrompts[0] || "") && !(r.result.rebase || {}).carriedVerdict,
+      JSON.stringify({ status: r.status, labels: r.seen.agentLabels, cycles: r.seen.cycleCalls.length }),
+    );
+  }
+
+  // A rebaser that skipped its validation on its own `carry` reading, where
+  // this run's reading came back with nothing: the validation this run then
+  // delegates is the one the replay goes on, so its failure stops the run.
+  for (const [what, validation] of [
+    ["fails", { validationPassed: false, detail: "tests failed after the replay" }],
+    ["throws", new Error("validation deputy crashed")],
+  ]) {
+    const unconfirmed = await run(gathered(withWork), { args: "push", cycles: [CYCLE_PASS], facts: { "pre-fix": FACTS_NOOP, "pre-push": FACTS_REPLAY }, rebases: { "pre-push": REPLAY_CARRIED }, validations: { "pre-push": validation } });
+    check(
+      `a rebaser's own \`carry\` is never the caller's: unconfirmed, the replay is validated by this run, and a validation that ${what} stops the run unpublished`,
+      unconfirmed.status === "rebase-validation-failed" && !labelsOf(unconfirmed).includes("publish") && unconfirmed.seen.cycleCalls.length === 1 && /which this run's reading did not confirm/.test((unconfirmed.result || {}).detail || "") && /tests failed after the replay|validation deputy crashed/.test((unconfirmed.result || {}).detail || ""),
+      JSON.stringify({ status: unconfirmed.status, labels: unconfirmed.seen.agentLabels, detail: (unconfirmed.result || {}).detail }),
+    );
+  }
+
+  // The brief the facts deputy reads: the rebaser's own pin, `before` once over
+  // it, a verbatim relay — and the judgement, at the pre-push point alone.
+  const factsBriefs = ["pre-fix", "pre-push"].map((point) => rebaseFactsPrompt(point, gathered(withWork), "main", false));
+  check(
+    "the facts brief pins as the rebaser would, runs `before` once over that commit, relays it verbatim, and asks the `onto-path=` judgement at the pre-push point alone",
+    factsBriefs.every((b) => b.includes("git fetch <the remote whose URL is that repository") && b.includes('`review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" before --onto <that OID>`') && /`stdout` VERBATIM/.test(b) && /never work the facts out by hand/.test(b)) &&
+      !/reachesBeyond/.test(factsBriefs[0]) &&
+      /report `reachesBeyond: true`/.test(factsBriefs[1]) && /`reachesBeyond: false` only where you read every one and none does/.test(factsBriefs[1]),
+    JSON.stringify(factsBriefs.map((b) => b.slice(0, 100))),
+  );
+
+  // The reader is one text shipped in both workflows.
+  const sectionOf = (file) => {
+    const text = readFileSync(join(workflows, file), "utf8");
+    const m = /\/\/ BEGIN SHARED SECTION: rebase-facts-reader\n[\s\S]*?\/\/ END SHARED SECTION: rebase-facts-reader\n/.exec(text);
+    return m ? m[0] : "";
+  };
+  const reviewSection = sectionOf("wf-address-review.js");
+  check(
+    "the rebase-facts reader is byte-identical in wf-address-review.js and wf-address-tasks.js",
+    reviewSection.length > 0 && reviewSection === sectionOf("wf-address-tasks.js"),
+    `address-review: ${reviewSection.length} bytes; address-tasks: ${sectionOf("wf-address-tasks.js").length} bytes`,
+  );
+
+  // And the reader against the REAL helper's output, on a throwaway repository:
+  // a change to what `rebase-facts.sh` prints fails here, not in a run.
+  const factsHelper = join(here, "..", "plugins", "dev-skills", "bin", "review-cycle-rebase-facts");
+  const dir = mkdtempSync(join(tmpdir(), "rebase-facts-"));
+  try {
+    const sh = (cmd) => {
+      const r = spawnSync("bash", ["-c", cmd], { cwd: dir, encoding: "utf8" });
+      return { status: r.status, stdout: r.stdout || "", stderr: r.stderr || "" };
+    };
+    const ident = "-c user.email=t@example.invalid -c user.name=t -c commit.gpgsign=false";
+    const setup = sh(`set -e; git init -q -b main . ; echo a > a.txt; echo base > b.txt; git add .; git ${ident} commit -qm base; git checkout -qb feature; echo f > f.txt; git add f.txt; git ${ident} commit -qm feature; git checkout -q main; echo moved > b.txt; git ${ident} commit -qam moved; git checkout -q feature`);
+    const oid = (rev) => sh(`git rev-parse ${rev}`).stdout.trim();
+    const [base, tip, fork] = [oid("main"), oid("feature"), oid("main~1")];
+    const before = sh(`bash '${factsHelper}' before --onto ${base}`);
+    const beforeFacts = readRebaseFacts("before", { ran: true, exitStatus: before.status, stdout: before.stdout, reachesBeyond: false });
+    sh(`git ${ident} rebase -q --no-update-refs --no-rebase-merges ${base}`);
+    const replayed = oid("HEAD");
+    const after = sh(`bash '${factsHelper}' after --old-base ${fork} --old-tip ${tip} --new-base ${base}`);
+    const afterFacts = readRebaseFacts("after", { ran: true, exitStatus: after.status, stdout: after.stdout });
+    const noop = sh(`bash '${factsHelper}' before --onto ${base}`);
+    const noopFacts = readRebaseFacts("before", { ran: true, exitStatus: noop.status, stdout: noop.stdout });
+    sh(`git ${ident} commit -q --amend -m reworded`);
+    const changed = sh(`bash '${factsHelper}' after --old-base ${fork} --old-tip ${tip} --new-base ${base}`);
+    const changedFacts = readRebaseFacts("after", { ran: true, exitStatus: changed.status, stdout: changed.stdout });
+    const carry = rebaseCarry(beforeFacts, afterFacts);
+    check(
+      "the reader takes the real helper's `replay`, `carry`, `noop` and `verify` answers whole, and carries on the `carry` alone",
+      setup.status === 0 &&
+        beforeFacts.ok && beforeFacts.outcome === "replay" && beforeFacts.fields["fork-point"] === fork &&
+        afterFacts.ok && afterFacts.outcome === "carry" && carry.carried === true && carry.renderedOn === tip && carry.carriedTo === replayed && carry.oldBase === fork && carry.newBase === base &&
+        noopFacts.ok && noopFacts.outcome === "noop" && noopFacts.fields.onto === base &&
+        changedFacts.ok && changedFacts.outcome === "verify" && rebaseCarry(beforeFacts, changedFacts).carried === false,
+      JSON.stringify({ setup: setup.stderr.slice(0, 200), before: beforeFacts.reason || beforeFacts.outcome, after: afterFacts.reason || afterFacts.outcome, carry, noop: noopFacts.reason || noopFacts.outcome, verify: changedFacts.reason || changedFacts.outcome }),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // --- The producer half: what the rebase brief orders -------------------------

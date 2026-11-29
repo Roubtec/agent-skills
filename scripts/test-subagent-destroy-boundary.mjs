@@ -879,6 +879,18 @@ const deviationAssessments = [
 ];
 const publishPacket = { pr: { number: 42, url: "https://example.invalid/pr/42", branch: "b", workingBranch: "b", base: "main", headOid: "deadbeef", rebased: false }, items: [] };
 const publishPacketWorktree = { ...publishPacket, pr: { ...publishPacket.pr, locationMode: "worktree", worktree: "/w/.worktrees/c/pr-42" } };
+// A point's parsed `review-cycle-rebase-facts before` answer, in the shape the
+// workflows' shared reader returns: what the rebaser and the `after` reading
+// are handed (task 063a).
+const rebaseFacts = {
+  ok: true,
+  command: "before",
+  outcome: "replay",
+  fields: { branch: "a".repeat(40), onto: "b".repeat(40), "fork-point": "c".repeat(40), replay: "2", merges: "0", "onto-ahead": "3", paths: "disjoint" },
+  lists: { merge: [], "onto-path": ["docs/changelog.md"], shared: [] },
+  stdout: `outcome=replay\nbranch=${"a".repeat(40)}\nonto=${"b".repeat(40)}\nfork-point=${"c".repeat(40)}\nreplay=2\nmerges=0\nonto-ahead=3\npaths=disjoint\nonto-path=docs/changelog.md\n`,
+  reachesBeyond: false,
+};
 
 // The cycle briefs, each rendered under BOTH configurations, because
 // cycleContract() branches on whether the consumer overrode the role.
@@ -946,6 +958,7 @@ const FIXTURES = {
       ["prPrompt (no remote)", (f) => f.prPrompt(task, { notes: "", deviations: [] }, false), NO_BUILD],
       ["prPrompt (remote, deviation + assessment)", (f) => f.prPrompt(task, { notes: "caveat", deviations, deviationAssessments }, true), NO_BUILD],
       ["prPrompt (remote, deviation, cycle recorded no assessment)", (f) => f.prPrompt(task, { notes: "", deviations, deviationAssessments: [] }, true), NO_BUILD],
+      ["prPrompt (remote, verdict carried across the rebase)", (f) => f.prPrompt(task, { notes: "", deviations: [], carriedVerdict: { renderedOn: "a".repeat(40), carriedTo: "d".repeat(40), answer: "outcome=carry\n" } }, true), NO_BUILD],
     ],
     cleanupNote: [["cleanupNote", (f) => f.cleanupNote(task), NO_BUILD]],
     // The pipelined guard's scan (task 033) branches on whether the run has
@@ -969,7 +982,22 @@ const FIXTURES = {
     taskRebasePrompt: [
       ["taskRebasePrompt (remote)", (f) => f.taskRebasePrompt(task, { reason: "sibling `task/041-a` merged into its base `main`", target: "main", retarget: false }, true), TASK_REBASE_TEMP_DIRECTORY],
       ["taskRebasePrompt (no remote)", (f) => f.taskRebasePrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false), TASK_REBASE_TEMP_DIRECTORY],
+      // Task 063a's arms: handed the facts and the pinned commit, and told its
+      // validation may be carried — which still orders the build on every
+      // answer but `carry`.
+      ["taskRebasePrompt (remote, handed the facts, a carry offered)", (f) => f.taskRebasePrompt(task, { reason: "sibling `task/041-a` merged into its base `main`", target: "main", retarget: false }, true, rebaseFacts, true), TASK_REBASE_TEMP_DIRECTORY],
+      ["taskRebasePrompt (no remote, handed the facts)", (f) => f.taskRebasePrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false, rebaseFacts, false), TASK_REBASE_TEMP_DIRECTORY],
     ],
+    // The read-only readings either side of that rebase (task 063a): one
+    // command each, no build; the facts reading pins like the rebaser does.
+    taskRebaseFactsPrompt: [
+      ["taskRebaseFactsPrompt (remote)", (f) => f.taskRebaseFactsPrompt(task, { reason: "sibling `task/041-a` merged into its base `main`", target: "main", retarget: false }, true), NO_BUILD],
+      ["taskRebaseFactsPrompt (no remote)", (f) => f.taskRebaseFactsPrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false), NO_BUILD],
+    ],
+    taskRebaseCarryPrompt: [["taskRebaseCarryPrompt", (f) => f.taskRebaseCarryPrompt(task, rebaseFacts), NO_BUILD]],
+    // The validation of a replay whose carry the run's own reading did not
+    // confirm: the rebaser's own build, sent where the rebaser's goes.
+    taskRebaseValidatePrompt: [["taskRebaseValidatePrompt", (f) => f.taskRebaseValidatePrompt(task, "no usable `after` answer (the command was not run)"), TASK_REBASE_TEMP_DIRECTORY]],
     // The terminal obligation on a pushed branch left without a PR: a PR retry
     // and a guarded remote delete, no build.
     orphanReconcilePrompt: [["orphanReconcilePrompt", (f) => f.orphanReconcilePrompt(task, { slug: task.slug, branch: task.branch, base: task.base, status: "pushed-no-pr", taskNumbers: ["042"] }), NO_BUILD]],
@@ -994,6 +1022,9 @@ const FIXTURES = {
       // to keep off the main checkout — the "new branch inside an existing
       // builder" gap again, closed the same way.
       ["publishPrompt (worktree mode)", (f) => f.publishPrompt(publishPacketWorktree, [], { push: true, pingCodex: false }), NO_BUILD],
+      // A verdict carried across the pre-push rebase (task 063a): one cycle,
+      // two tips, and a section the summary comment owes.
+      ["publishPrompt (carried verdict)", (f) => f.publishPrompt(publishPacket, [], { push: true, pingCodex: false }, [], [], undefined, undefined, undefined, { point: "pre-push", renderedOn: "a".repeat(40), carriedTo: "d".repeat(40), answer: "outcome=carry\n" }), NO_BUILD],
     ],
     // The delegated rebase brief branches twice: on WHICH of the run's two
     // points it is (the purpose paragraph and the validation wording), and on
@@ -1004,6 +1035,29 @@ const FIXTURES = {
       ["rebasePrompt (pre-fix, inline)", (f) => f.rebasePrompt("pre-fix", publishPacket, "main"), rebaseTempDirectory("pre-fix")],
       ["rebasePrompt (pre-push, inline)", (f) => f.rebasePrompt("pre-push", publishPacket, "main"), rebaseTempDirectory("pre-push")],
       ["rebasePrompt (pre-fix, worktree mode)", (f) => f.rebasePrompt("pre-fix", publishPacketWorktree, "abc1234def5678"), rebaseTempDirectory("pre-fix")],
+      // Task 063a's two arms: handed the point's facts and its pinned commit,
+      // and at the pre-push point also told its validation may be carried —
+      // which still orders the build on every answer but `carry`.
+      ["rebasePrompt (pre-fix, handed the facts)", (f) => f.rebasePrompt("pre-fix", publishPacket, "main", false, rebaseFacts, false), rebaseTempDirectory("pre-fix")],
+      ["rebasePrompt (pre-push, facts and a carry offered)", (f) => f.rebasePrompt("pre-push", publishPacketWorktree, "main", false, rebaseFacts, true), rebaseTempDirectory("pre-push")],
+    ],
+    // The read-only readings either side of the rebaser (task 063a): one
+    // command each, no build. The pre-push facts reading adds the judgement
+    // arm, and both branch on the working location like the rebaser does.
+    rebaseFactsPrompt: [
+      ["rebaseFactsPrompt (pre-fix, inline)", (f) => f.rebaseFactsPrompt("pre-fix", publishPacket, "main", false), NO_BUILD],
+      ["rebaseFactsPrompt (pre-push, worktree mode, the judgement)", (f) => f.rebaseFactsPrompt("pre-push", publishPacketWorktree, "main", false), NO_BUILD],
+      ["rebaseFactsPrompt (explicit target)", (f) => f.rebaseFactsPrompt("pre-fix", publishPacket, "my-local-base", true), NO_BUILD],
+    ],
+    rebaseCarryPrompt: [
+      ["rebaseCarryPrompt (inline)", (f) => f.rebaseCarryPrompt("pre-push", publishPacket, rebaseFacts), NO_BUILD],
+      ["rebaseCarryPrompt (worktree mode)", (f) => f.rebaseCarryPrompt("pre-push", publishPacketWorktree, rebaseFacts), NO_BUILD],
+    ],
+    // The validation of a replay whose carry the run's own reading did not
+    // confirm: the rebaser's own build, sent where the rebaser's goes.
+    rebaseValidatePrompt: [
+      ["rebaseValidatePrompt (inline)", (f) => f.rebaseValidatePrompt("pre-push", publishPacket, "no usable `after` answer (the command was not run)"), rebaseTempDirectory("pre-push")],
+      ["rebaseValidatePrompt (worktree mode)", (f) => f.rebaseValidatePrompt("pre-push", publishPacketWorktree, "`after` answered `outcome=verify`"), rebaseTempDirectory("pre-push")],
     ],
     // The disposition record's one PR write. It branches on the working
     // location exactly as `publishPrompt` does — and only the worktree arm tells

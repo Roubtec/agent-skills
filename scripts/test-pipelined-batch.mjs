@@ -42,7 +42,7 @@ function check(name, cond, detail) {
     console.error(`NOT ok - ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
-const EXPECTED_CHECKS = 193;
+const EXPECTED_CHECKS = 214;
 
 async function scenario(name, fn) {
   try {
@@ -81,6 +81,10 @@ const MEASURED = { measured: true, dirty: [], operation: "", headSha: "f".repeat
 const PASS_REVIEW = { pass: true, issues: [], notes: "" };
 const CLEAN_SCAN = { collisions: [], taskNumbers: [], merged: [], scanComplete: true };
 const PR_OK = (slug) => ({ opened: true, url: `https://example.invalid/pr/${slug}`, pushed: true, baseOk: true, baseRepaired: "", reason: "" });
+// The rebase-facts readings either side of a rebase onto an advanced base
+// (task 063a) relay NO answer unless a scenario scripts one: the path every
+// scenario written before them now takes, the rebase delegated as it was then.
+const FACTS_UNSCRIPTED = { ran: false, exitStatus: -1, stdout: "", detail: "this scenario scripts no rebase-facts answer" };
 
 function deferred() {
   let resolve;
@@ -110,6 +114,7 @@ function scriptedAgent(slugs, overrides, calls) {
       else if (label.startsWith("collision-scan:")) value = { ...CLEAN_SCAN };
       else if (label.startsWith("pr:")) value = PR_OK(label.slice(3));
       else if (label.startsWith("cleanup:")) value = { removed: true, reason: "" };
+      else if (label.startsWith("rebase-facts:") || label.startsWith("rebase-facts-after:")) value = { ...FACTS_UNSCRIPTED };
       else throw new Error(`unscripted agent: ${label}`);
     }
     if (value && value.deferred) value = await value.promise;
@@ -742,6 +747,154 @@ await scenario("a held branch carries its claimed numbers; a scan without a merg
   check("a scan-error hold carries the numbers the discovery scan read", by(unattributable.results, "001-a").status === "collision-scan-error" && JSON.stringify(by(unattributable.results, "001-a").taskNumbers) === JSON.stringify(["044"]), JSON.stringify(by(unattributable.results, "001-a")));
   const noMerged = await runBatch({ plan: one, overrides: { "collision-scan:001-a": { collisions: [], taskNumbers: [], scanComplete: true } } });
   check("a scan with no merged reading holds the branch as a scan error rather than reading as none merged", by(noMerged.results, "001-a").status === "collision-scan-error" && /no `merged` reading/.test(by(noMerged.results, "001-a").detail) && !labels(noMerged.calls).includes("pr:001-a"), JSON.stringify(by(noMerged.results, "001-a")));
+});
+
+// 8b. THE REBASE STARTS FROM ITS FACTS (task 063a). `a` merges into main while
+//     `b` is in review, so b owes the rebase onto the advanced base, and a
+//     read-only deputy reads `review-cycle-rebase-facts before` first: a proved
+//     no-op spawns no rebaser, a replay whose own `after` reading answers
+//     `carry` keeps the review b passed, and every other answer — a deputy
+//     failure on either side included — is delegated and re-reviewed as before.
+await scenario("the rebase onto an advanced base starts from its facts", async () => {
+  const TIP = "a1".repeat(20);
+  const ONTO = "b2".repeat(20);
+  const FORK = "c3".repeat(20);
+  const NEW_TIP = "d4".repeat(20);
+  const relay = (lines, exitStatus = 0, extra = {}) => ({ ran: true, exitStatus, stdout: `${lines.join("\n")}\n`, ...extra });
+  const NOOP_LINES = ["outcome=noop", `branch=${TIP}`, `onto=${ONTO}`, `fork-point=${ONTO}`, "replay=0", "merges=0", "onto-ahead=0", "paths=disjoint"];
+  const FACTS_REPLAY = relay(["outcome=replay", `branch=${TIP}`, `onto=${ONTO}`, `fork-point=${FORK}`, "replay=2", "merges=0", "onto-ahead=3", "paths=disjoint", "onto-path=src/a-feature.ts"], 0, { reachesBeyond: false, reachesBeyondWhy: "the merged sibling's own module only" });
+  const afterLines = (outcome, extra) => [`outcome=${outcome}`, `old-base=${FORK}`, `old-tip=${TIP}`, `new-base=${ONTO}`, `new-tip=${NEW_TIP}`, ...extra, "old-commits=2", "new-commits=2", "paths=disjoint", "onto-path=src/a-feature.ts"];
+  const AFTER_CARRY = relay(afterLines("carry", ["identical=yes"]));
+  const AFTER_VERIFY = relay(afterLines("verify", ["identical=no", "reason=message", `differs=${"e5".repeat(20)}\t${"f6".repeat(20)}`]), 3);
+  const RECOVERY = { recoveryRef: "refs/pre-rebase/task/002-b/20260827-120000", recoveryTip: TIP };
+  const REPLAY_VALIDATED = { ok: true, halted: false, noop: false, effectiveBase: ONTO, before: TIP, after: NEW_TIP, ...RECOVERY, validationPassed: true, pushed: true, detail: "replayed 2 commits; build and tests passed" };
+  const REPLAY_CARRIED = { ...REPLAY_VALIDATED, validationPassed: false, validationCarried: true, carryAnswer: AFTER_CARRY.stdout, detail: "replayed 2 commits; validation carried on outcome=carry" };
+  const merged = { collisions: [], taskNumbers: ["002"], merged: [{ branch: "task/001-a", mergedInto: "main" }], scanComplete: true };
+  const go = async (overrides) => {
+    const rb = deferred();
+    const running = runBatch({ plan: { defaultBase: "main", waves: [[t("001-a"), t("002-b")]] }, overrides: { "002-b:review#1": rb, "collision-scan:002-b": merged, "re-review:002-b": { pass: true, issues: [], notes: "replay reads clean", flakeRecord: "" }, ...overrides } });
+    await new Promise((r) => setTimeout(r, 20));
+    rb.resolve({ ...PASS_REVIEW });
+    return running;
+  };
+
+  const noop = await go({ "rebase-facts:002-b": relay(NOOP_LINES), "rebase:002-b": new Error("must not run"), "re-review:002-b": new Error("must not run") });
+  const nb = by(noop.results, "002-b");
+  check(
+    "a base the branch already sits on spawns no rebaser and no re-review, and the result says it was skipped on the helper's proof",
+    nb.status === "done" && !labels(noop.calls).includes("rebase:002-b") && !labels(noop.calls).includes("re-review:002-b") && nb.rebasedOnto === ONTO && nb.rebaseSkipped && nb.rebaseSkipped.outcome === "noop" && /outcome=noop/.test(nb.rebaseSkipped.detail) && nb.rebaseSkipped.detail.includes(`fork-point=${ONTO}`),
+    JSON.stringify({ labels: labels(noop.calls), b: nb }),
+  );
+  const factsBrief = noop.calls[at(noop.calls, "rebase-facts:002-b")].prompt;
+  check(
+    "the facts deputy pins as the rebaser would and reads the worktree it resolves in the same command line, and is asked the `onto-path=` judgement",
+    /git fetch origin '\+refs\/heads\/main:refs\/remotes\/origin\/main'/.test(factsBrief) && factsBrief.includes(`WT="$(wt-enter '002-b' 'task/002-b')" && review-cycle-rebase-facts -C "$WT" before --onto <that OID>`) && /`stdout` VERBATIM/.test(factsBrief) && /`reachesBeyond: false` only where you read every one and none does/.test(factsBrief),
+    factsBrief.slice(factsBrief.indexOf("1. **Pin"), factsBrief.indexOf("1. **Pin") + 400),
+  );
+
+  for (const [what, reply] of [
+    ["a `noop` beside exit status 3", relay(NOOP_LINES, 3)],
+    ["a `noop` whose fork point is not `onto=`", relay(NOOP_LINES.map((l) => (l.startsWith("fork-point=") ? `fork-point=${FORK}` : l)))],
+    ["a facts deputy that threw", new Error("facts deputy crashed")],
+  ]) {
+    const o = await go({ "rebase-facts:002-b": reply, "rebase:002-b": REPLAY_VALIDATED });
+    check(`${what} skips nothing: the rebase is delegated and re-reviewed as before`, by(o.results, "002-b").status === "done" && labels(o.calls).includes("rebase:002-b") && labels(o.calls).includes("re-review:002-b") && !by(o.results, "002-b").rebaseSkipped, JSON.stringify({ labels: labels(o.calls), b: by(o.results, "002-b") }));
+  }
+
+  const carried = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_CARRIED, "rebase-facts-after:002-b": AFTER_CARRY, "re-review:002-b": new Error("must not run") });
+  const cb = by(carried.results, "002-b");
+  check(
+    "a replay the helper answers `carry` for delivers on the review it passed, with no re-review",
+    cb.status === "done" && !labels(carried.calls).includes("re-review:002-b") && at(carried.calls, "rebase-facts-after:002-b") > at(carried.calls, "rebase:002-b") && at(carried.calls, "pr:002-b") > at(carried.calls, "rebase-facts-after:002-b"),
+    JSON.stringify({ labels: labels(carried.calls), b: cb }),
+  );
+  check(
+    "and the result names the tip the verdict was rendered on, the tip it was carried to, and the answer",
+    !!cb.carriedVerdict && cb.carriedVerdict.renderedOn === TIP && cb.carriedVerdict.carriedTo === NEW_TIP && cb.carriedVerdict.answer === AFTER_CARRY.stdout && cb.rebasedOnto === ONTO,
+    JSON.stringify(cb),
+  );
+  const carriedPr = carried.calls[at(carried.calls, "pr:002-b")].prompt;
+  check(
+    "and the PR body is told to say so, with both tips and the answer",
+    /Carry a "Verdict carried across the rebase" section/.test(carriedPr) && carriedPr.includes(`"renderedOn": "${TIP}"`) && carriedPr.includes(`"carriedTo": "${NEW_TIP}"`) && carriedPr.includes('"outcome=carry"'),
+    carriedPr.slice(carriedPr.indexOf("This branch was rebased"), carriedPr.indexOf("This branch was rebased") + 200),
+  );
+  const afterCommand = `WT="$(wt-enter '002-b' 'task/002-b')" && review-cycle-rebase-facts -C "$WT" after --old-base ${FORK} --old-tip ${TIP} --new-base ${ONTO}`;
+  const carriedBrief = carried.calls[at(carried.calls, "rebase:002-b")].prompt;
+  check(
+    "the rebaser is handed the facts verbatim, marked verified this turn, with the pinned commit in place of a fetch, and told its validation may be carried by the `after` command this run then reads itself",
+    carriedBrief.includes("The facts of this point — verified this turn.") && carriedBrief.includes(FACTS_REPLAY.stdout.trim()) && carriedBrief.includes(`git rev-parse --verify ${ONTO}^{commit}`) && !/git fetch /.test(carriedBrief) && carriedBrief.includes("MAY be carried") && carriedBrief.includes(afterCommand) && carried.calls[at(carried.calls, "rebase-facts-after:002-b")].prompt.includes(afterCommand),
+    carriedBrief.slice(0, 200),
+  );
+
+  const sharedFacts = relay(["outcome=replay", `branch=${TIP}`, `onto=${ONTO}`, `fork-point=${FORK}`, "replay=2", "merges=0", "onto-ahead=3", "paths=shared", "onto-path=src/a-feature.ts", "shared=src/a-feature.ts"], 0, { reachesBeyond: false, reachesBeyondWhy: "the merged sibling's own module only" });
+  const shared = await go({ "rebase-facts:002-b": sharedFacts, "rebase:002-b": REPLAY_VALIDATED });
+  const sharedBrief = shared.calls[at(shared.calls, "rebase:002-b")].prompt;
+  check(
+    "a carry offered over facts whose base changed a file the branch touches rests on the files' judgement, and only `outcome=carry` is said to mean a base that changed none of the branch's files",
+    sharedBrief.includes("paths=shared") &&
+      sharedBrief.includes("This replay's validation MAY be carried: this run judged each file the base changed and found none reaching beyond itself.") &&
+      sharedBrief.includes("`outcome=carry` — every replayed commit patch-identical, whitespace included, over a base that changed none of this branch's files —"),
+    sharedBrief.slice(sharedBrief.indexOf("6. **Validate"), sharedBrief.indexOf("6. **Validate") + 400),
+  );
+
+  // Behind a rebaser that carried its validation on its own reading, each of
+  // these leaves the carry unconfirmed: this run validates, then re-reviews.
+  const VALIDATED = { validationPassed: true, detail: "build and tests passed" };
+  for (const [what, after] of [
+    ["answers `verify`", AFTER_VERIFY],
+    ["returns no answer", FACTS_UNSCRIPTED],
+    ["throws", new Error("after deputy crashed")],
+    ["answers `carry` beside exit status 3", { ...AFTER_CARRY, exitStatus: 3 }],
+  ]) {
+    const o = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_CARRIED, "rebase-facts-after:002-b": after, "rebase-validate:002-b": VALIDATED });
+    const b = by(o.results, "002-b");
+    check(
+      `a replay whose \`after\` reading ${what} is validated by this run and re-reviewed exactly as before`,
+      b.status === "done" && !b.carriedVerdict && b.rebaseValidation && b.rebaseValidation.validationPassed === true && at(o.calls, "rebase-validate:002-b") > at(o.calls, "rebase-facts-after:002-b") && at(o.calls, "re-review:002-b") > at(o.calls, "rebase-validate:002-b"),
+      JSON.stringify({ labels: labels(o.calls), b }),
+    );
+  }
+  const validatedOnly = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_VALIDATED, "rebase-facts-after:002-b": AFTER_CARRY });
+  check(
+    "a rebaser that validated takes no `after` reading and is re-reviewed exactly as before",
+    by(validatedOnly.results, "002-b").status === "done" && !labels(validatedOnly.calls).includes("rebase-facts-after:002-b") && labels(validatedOnly.calls).includes("re-review:002-b") && !by(validatedOnly.results, "002-b").carriedVerdict,
+    JSON.stringify(labels(validatedOnly.calls)),
+  );
+  const failedValidation = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": { ...REPLAY_VALIDATED, validationPassed: false, pushed: false, detail: "replayed 2 commits; tests failed" }, "rebase-facts-after:002-b": AFTER_CARRY });
+  const fb = by(failedValidation.results, "002-b");
+  check(
+    "a validation that ran and failed holds the branch whatever the `after` reading would answer: none is taken and no PR opens",
+    fb.status === "rebase-hold" && /its validation did not pass: replayed 2 commits; tests failed/.test(fb.detail) && !labels(failedValidation.calls).includes("rebase-facts-after:002-b") && !labels(failedValidation.calls).includes("pr:002-b"),
+    JSON.stringify(fb),
+  );
+  const carriedUnpushed = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": { ...REPLAY_CARRIED, pushed: false }, "rebase-facts-after:002-b": AFTER_CARRY });
+  check(
+    "a carried replay its rebaser did not push is held as one that carried its validation, not one that validated",
+    by(carriedUnpushed.results, "002-b").status === "rebase-hold" && /the rebase replayed and carried its validation but the rebased tip was not pushed/.test(by(carriedUnpushed.results, "002-b").detail),
+    JSON.stringify(by(carriedUnpushed.results, "002-b")),
+  );
+
+  for (const [what, facts] of [
+    ["judged a change under the branch to reach beyond its own file", { ...FACTS_REPLAY, reachesBeyond: true, reachesBeyondWhy: "package.json moved" }],
+    ["reported no judgement at all", { ...FACTS_REPLAY, reachesBeyond: undefined }],
+  ]) {
+    const o = await go({ "rebase-facts:002-b": facts, "rebase:002-b": REPLAY_VALIDATED, "rebase-facts-after:002-b": AFTER_CARRY });
+    check(`a facts deputy that ${what} carries nothing: no carry is offered, no \`after\` reading is taken, and the branch is re-reviewed`, by(o.results, "002-b").status === "done" && labels(o.calls).includes("re-review:002-b") && !labels(o.calls).includes("rebase-facts-after:002-b") && !/MAY be carried/.test(o.calls[at(o.calls, "rebase:002-b")].prompt), JSON.stringify(labels(o.calls)));
+  }
+
+  for (const [what, validation] of [
+    ["fails", { validationPassed: false, detail: "tests failed after the replay" }],
+    ["throws", new Error("validation deputy crashed")],
+  ]) {
+    const unconfirmed = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_CARRIED, "rebase-validate:002-b": validation });
+    const ub = by(unconfirmed.results, "002-b");
+    check(
+      `a rebaser's own \`carry\` is never the caller's: unconfirmed, the replay is validated by this run, and a validation that ${what} holds the branch with no PR`,
+      ub.status === "rebase-hold" && /which this run's reading did not confirm/.test(ub.detail) && /tests failed after the replay|validation deputy crashed/.test(ub.detail) && /with the replayed tip already on its remote copy/.test(ub.detail) && !labels(unconfirmed.calls).includes("pr:002-b") && !labels(unconfirmed.calls).includes("re-review:002-b"),
+      JSON.stringify(ub),
+    );
+  }
 });
 
 // 9. The batch body composes it all: source-level pins the scenarios cannot see.
