@@ -42,7 +42,7 @@ function check(name, cond, detail) {
     console.error(`NOT ok - ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
-const EXPECTED_CHECKS = 190;
+const EXPECTED_CHECKS = 193;
 
 async function scenario(name, fn) {
   try {
@@ -688,6 +688,24 @@ await scenario("first branch, outside holder: renumbering clears the guard", asy
   });
   check("the lone branch was re-scanned and delivered", labels(out.calls).includes("collision-rescan:001-a") && by(out.results, "001-a").status === "done", JSON.stringify(by(out.results, "001-a")));
   check("its reservation converted to delivered on the renumbered claim", JSON.stringify(out.ledger.delivered.get("001-a").taskNumbers) === JSON.stringify(["043"]));
+  // The resolver's `taken` call is the only reader that knows it allocated from
+  // an incomplete listing, so its note must reach the result on its own.
+  const NOTE = "allocation could not be checked completely: skipped=12 limit=200";
+  const ext = { kind: "task-number", name: "042", branches: ["task/001-a"], external: true, member: "PR #7", detail: "PR #7 adds tasks/042-x.md" };
+  const noted = (rescan) => runBatch({
+    plan: { defaultBase: "main", waves: [[t("001-a")]] },
+    overrides: {
+      "collision-scan:001-a": { collisions: [ext], taskNumbers: ["042"], merged: [], scanComplete: true },
+      "collision-resolve:001-a": { resolutions: [{ collision: "042", action: "renamed", changedBranches: ["task/001-a"], from: "042", to: "043", regenerated: "", reason: "PR #7 holds 042", incompleteAllocation: ` ${NOTE} ` }] },
+      "collision-rescan:001-a": rescan,
+      "re-review:001-a": { pass: true, issues: [], notes: "", flakeRecord: "" },
+    },
+  });
+  const delivered = by((await noted({ collisions: [], taskNumbers: ["043"], merged: [], scanComplete: true })).results, "001-a");
+  check("a renumbering allocated from an incomplete `taken` listing says so on the delivered result", delivered.status === "done" && delivered.incompleteAllocation === NOTE, JSON.stringify(delivered));
+  const held = by((await noted({ collisions: [{ ...ext, name: "043" }], taskNumbers: ["043"], merged: [], scanComplete: true })).results, "001-a");
+  check("and on the result of a branch the re-scan then holds", held.status === "collision-hold" && held.incompleteAllocation === NOTE, JSON.stringify(held));
+  check("a resolver that reported no incomplete allocation leaves the result without the field", !("incompleteAllocation" in by(out.results, "001-a")), JSON.stringify(by(out.results, "001-a")));
 });
 
 // 8. The guard cannot deadlock on a held branch: a task whose guard turn ends in

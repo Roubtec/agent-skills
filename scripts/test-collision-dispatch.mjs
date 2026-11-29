@@ -875,10 +875,10 @@ await scenario("external task-number clash", async () => {
   check("external clash → the outside holder is listed read-only", /outside member "#7" \(outside this run\)/.test(resolve), resolve.slice(0, 300));
   check("external clash → the brief states the renumbering rule for the new claimant", /renumber the flagged NEW claimant/.test(resolve) && /never a copy under `tasks\/done\/`/.test(resolve));
   check(
-    "external clash → the brief finds the next free number through the shim's `taken` call, never a hand inventory, with an incomplete listing reported in the resolution",
-    /Find that number from what `write-tasks-task-numbers taken --repo <owner>\/<repo>` lists, run in the held branch's worktree[^—]*never re-derived from `gh repo view`[^—]*never from a hand inventory/.test(resolve) &&
+    "external clash → the brief finds the next free number through the shim's `taken` call, never a hand inventory, with an incomplete listing reported in the field the dispatch carries",
+    /Find that number from what `write-tasks-task-numbers taken --repo <owner>\/<repo>` lists, run in the held branch's worktree[^—]*that of the URL of the git remote its base is fetched from \(`git remote get-url <remote>`\), never the head's push remote[^—]*never re-derived from `gh repo view`[^—]*never from a hand inventory/.test(resolve) &&
       /Compare the numeric slot[^.]*record the deliberate skip and its collision reason in the renumbering commit message/.test(resolve) &&
-      /`outcome=incomplete` \(exit 3\)[^.]*never treated as free[^.]*say in that resolution's `reason` that the allocation could not be checked completely/.test(resolve),
+      /`outcome=incomplete` \(exit 3\)[^.]*never treated as free[^.]*say in that resolution's `incompleteAllocation` — the field the workflow carries to the branch's record in the batch summary — that the allocation could not be checked completely/.test(resolve),
     resolve.slice(0, 200),
   );
   const survives = await run({

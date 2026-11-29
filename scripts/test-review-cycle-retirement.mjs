@@ -1045,7 +1045,7 @@ for (const name of WORKFLOWS) {
     check(
       "the rendered fixer brief numbers the flake follow-up task through the shim's `taken` call, with an incomplete listing reported in `flakeRecord`",
       /A task you do write is numbered[^.]*`write-tasks-task-numbers taken --repo <owner>\/<repo>`/.test(offeringFixPrompt) &&
-        /never re-derived from `gh repo view`/.test(offeringFixPrompt) &&
+        /that of the PR's URL where you hold one, else that of the URL of the git remote this branch's base is fetched from \(`git remote get-url <remote>`\), never the head's push remote[^—]*never re-derived from `gh repo view`/.test(offeringFixPrompt) &&
         /Compare the numeric slot[^.]*record the deliberate skip and its collision reason in the task-writing commit message/.test(offeringFixPrompt) &&
         /`outcome=incomplete` \(exit 3\)[^.]*never treated as free[^.]*say in `flakeRecord` that the allocation could not be checked completely/.test(offeringFixPrompt),
       "fixer prompt",
