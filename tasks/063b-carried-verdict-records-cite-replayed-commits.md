@@ -9,7 +9,7 @@ Task 063a lets both workflows carry a passing verdict across a rebase whose repl
 `wf-address-review.js` handles most of that. Its `publishPrompt` tells the publisher to cite each pre-replay commit by its counterpart in `<newBase>..<carriedTo>`. Two places still let a pre-replay SHA reach the maintainer:
 
 - **`wf-address-tasks.js` → `prBodySections`.** The PR body renders `closeOut.range` and `recordOnly.range` as they were recorded, beside the carried-verdict section, with no remapping. The address-tasks carry record cannot support one either: `rebaseOntoAdvancedBase` gets `oldBase`/`newBase` back from `rebaseCarry` and drops them from the `carriedVerdict` it returns. The `closeOut.range` staleness already exists on `main`'s re-review path. `recordOnly.range` is blanked on re-review, and now survives a carry.
-- **`wf-address-review.js` → `publishPrompt`.** The flake and close-out sections ask for their JSON to be quoted verbatim. That JSON's `rangeCheck`/`diffCheck` text can name pre-replay SHAs, which contradicts the remap rule the carried section states for every range above it.
+- **The flake and close-out sections in both workflows.** Each asks for its record's JSON to be quoted verbatim, and that JSON's `rangeCheck`/`diffCheck` text can name pre-replay SHAs. In `wf-address-review.js` → `publishPrompt` that contradicts the remap rule the carried section states for every range above it. `wf-address-tasks.js` → `prBodySections` quotes the same fields beside its carried section.
 
 What it costs: a maintainer-facing section cites commits that are not on the PR. The verdict, the carry decision and the push are unaffected. What triggers it: an address-review run whose pre-push rebase carries, and whose cycle also ended on a close-out or a flake record. In address-tasks the same also needs a sibling merged mid-batch.
 
@@ -18,14 +18,14 @@ What it costs: a maintainer-facing section cites commits that are not on the PR.
 Included:
 
 - `wf-address-tasks.js`: keep `oldBase`/`newBase` on the `carriedVerdict` that `rebaseOntoAdvancedBase` returns. Have `prBodySections` apply address-review's counterpart rule to the ranges it renders beside a carried verdict.
-- `wf-address-review.js`: resolve the conflict between the verbatim-quoted flake and close-out JSON and the carried section's remap rule. Either remap the SHAs inside that JSON, or say where the quoted record stays as recorded and why. The maintainer must be able to tell a pre-replay SHA from a pushed one.
-- `scripts/test-subagent-destroy-boundary.mjs`: the `publishPrompt (carried verdict)` fixture omits `oldBase`/`newBase`, so its rendered prompt reads `undefined..undefined`. Give it realistic values, and do the same for any address-tasks carried-verdict fixture once that record carries them.
+- Both workflows: resolve the conflict between the verbatim-quoted flake and close-out JSON (`rangeCheck`/`diffCheck`) and the counterpart rule. Either remap the SHAs inside that JSON, or say where the quoted record stays as recorded and why. The maintainer must be able to tell a pre-replay SHA from a pushed one.
+- `scripts/test-subagent-destroy-boundary.mjs`: the `publishPrompt (carried verdict)` fixture omits `oldBase`/`newBase`, so its rendered prompt cites `undefined..<carriedTo>` and `undefined..<renderedOn>`. Give it realistic values. Do the same for the `prPrompt (remote, verdict carried across the rebase)` fixture, whose `carriedVerdict` also lacks them, once address-tasks' record carries them.
 - Driven checks in the suites that already drive these stages.
 
 Out of scope:
 
 - The carry decision itself, the facts reader, and what `outcome=carry` requires; task 063a settled them.
-- The `closeOut.range` staleness on address-tasks' re-review path, which has no carry and no counterpart mapping to lean on. Note it if the fix makes it trivially reachable, but do not widen this task to cover it.
+- The `closeOut.range` staleness on address-tasks' re-review path, which has no carry and no counterpart mapping to lean on. If the fix makes that path trivial to cover too, say so in the PR body; do not widen this task to cover it.
 
 ## Context and references
 
@@ -42,7 +42,7 @@ Out of scope:
 
 - The `SHARED SECTION: rebase-facts-reader` block must stay byte-identical in both workflows. This task should not need to touch it.
 - The carry guarantees the two commit lists pair one-for-one and in order. Without a carry there is no such pairing, so the existing re-review path keeps its present behavior.
-- Prefer one statement of the counterpart rule that both records point at over a second hand-written copy of it.
+- Within each workflow, state the counterpart rule once, in the carried section, and have the flake and close-out sections point at it rather than restating it.
 - Repair the suites' check-count literals by delta arithmetic and verify by check names.
 
 ## Acceptance criteria
