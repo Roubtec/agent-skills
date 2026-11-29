@@ -148,12 +148,31 @@ passed-unreadable)
 	review="\"$root/session/attempt-1/review.txt\""
 	;;
 esac
+# The restate reply, at the path a restate attempt gives it; without
+# helper.restated the result carries neither key, as a helper predating them.
+restate=null
+if [ -e "$STEER/helper.restate" ]; then
+	mkdir -p "$root/session/attempt-2"
+	restate="\"$root/session/attempt-2/review.txt\""
+	case "$(cat "$STEER/helper.restate.how" 2>/dev/null)" in
+	ghost) ;;
+	dir) mkdir -p "$root/session/attempt-2/review.txt" ;;
+	unreadable)
+		cat "$STEER/helper.restate" >"$root/session/attempt-2/review.txt"
+		chmod 000 "$root/session/attempt-2/review.txt"
+		;;
+	*) cat "$STEER/helper.restate" >"$root/session/attempt-2/review.txt" ;;
+	esac
+fi
 echo "a line of provider noise before the result"
 jq -cn --arg outcome "$mode" --arg reason "$(cat "$STEER/helper.reason" 2>/dev/null)" \
 	--argjson model "$(cat "$STEER/helper.model" 2>/dev/null || echo null)" \
 	--argjson effort "$(cat "$STEER/helper.effort" 2>/dev/null || echo '"medium"')" \
 	--argjson review "$review" \
-	'{schema: "powbox.peer-review-run/v1", outcome: $outcome, reason: $reason, model: $model, effort: $effort, artifactDir: "/nowhere", reviewFile: $review}'
+	--argjson restated "$(cat "$STEER/helper.restated" 2>/dev/null || echo null)" \
+	--argjson restate "$restate" \
+	'{schema: "powbox.peer-review-run/v1", outcome: $outcome, reason: $reason, model: $model, effort: $effort, artifactDir: "/nowhere", reviewFile: $review}
+	+ (if $restated == null then {} else {verdictRestated: $restated, restateFile: $restate} end)'
 STUB
 
 cat >"$NOHELPER/codex" <<'STUB'
@@ -515,6 +534,60 @@ done
 [ ! -e "$STEER/codex.count" ]
 ok "4: none of those is a reason to launch the provider directly" $?
 
+# A verdict the helper recovered by asking the peer once to restate it: the
+# review has no verdict line by construction, and the reply has one.
+RESTATED_PASS='provider exited 0 but its review carried no recognizable VERDICT token; asked once to restate its verdict, it replied with an explicit pass verdict (the review is in proseFile, the reply in restateFile; no verdict was inferred from the review prose)'
+RESTATED_ISSUES="${RESTATED_PASS/explicit pass/explicit issues}"
+RESTATE_UNREAD='helper result reported a restated verdict that no readable restateFile carries'
+REVIEW_AT='peer-review-run/session/attempt-1/review.txt'
+restate_case() { # <label> <provider> <helper outcome> <review text> <reply text> <expected first line> <expected reason> [null|ghost|dir|unreadable|false|absent]
+	fresh
+	echo "$3" >"$STEER/helper.mode"
+	if [ "$3" = issues ]; then echo "$RESTATED_ISSUES" >"$STEER/helper.reason"; else echo "$RESTATED_PASS" >"$STEER/helper.reason"; fi
+	printf '%s' "$4" >"$STEER/helper.review"
+	echo true >"$STEER/helper.restated"
+	case "${8:-}" in
+	false) echo false >"$STEER/helper.restated" ;;
+	absent) rm -f "$STEER/helper.restated" ;;
+	ghost | dir | unreadable) echo "$8" >"$STEER/helper.restate.how" ;;
+	esac
+	[ "${8:-}" = null ] || printf '%s' "$5" >"$STEER/helper.restate"
+	OUT="$(peer run --provider "$2" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
+	is "4: $1" "$?|$(first)|$(val reason)" "0|$6|$7"
+	[ ! -e "$STEER/codex.count" ]
+	ok "4: ...and launches nothing directly" $?
+}
+for provider in codex muse; do
+	restate_case "a $provider pass restated in the peer's reply is a pass, under the helper's reason that says so" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=passed" "$RESTATED_PASS"
+	is "4: ...relaying the review, not the reply" "$(val path)|$(val review_file)" "helper|$A/$REVIEW_AT"
+	restate_case "a $provider issues verdict restated in the reply is issues, under the helper's reason" "$provider" issues $'1. blocking a.txt:2 wrong\n' $'VERDICT: ISSUES\n' "outcome=issues" "$RESTATED_ISSUES"
+	is "4: ...relaying the review, which holds the findings" "$(val review_file)" "$A/$REVIEW_AT"
+	restate_case "a restated $provider pass whose reply says issues is issues, under no borrowed reason" "$provider" passed $'1. blocking a.txt:2 wrong\n' $'VERDICT: ISSUES\n' "outcome=issues" ""
+	is "4: ...with the review" "$(val review_file)" "$A/$REVIEW_AT"
+	restate_case "a restated $provider pass with no restateFile is forfeited, and not as garbled output" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=forfeited" "$RESTATE_UNREAD" null
+	lacks "4: ...with no review offered" "$OUT" "review_file="
+	restate_case "so is one whose restateFile is not there" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=forfeited" "$RESTATE_UNREAD" ghost
+	restate_case "and one whose restateFile is a directory" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=forfeited" "$RESTATE_UNREAD" dir
+	# Root reads a mode-000 file, so there the reply's pass simply stands.
+	if [ "$(id -u)" = 0 ]; then
+		restate_case "(as root, a mode-000 restateFile is readable)" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=passed" "$RESTATED_PASS" unreadable
+	else
+		restate_case "and one this user cannot read" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=forfeited" "$RESTATE_UNREAD" unreadable
+	fi
+	restate_case "and one whose reply no verdict line decides: the flag alone is not the verdict" "$provider" passed $'It looks broadly fine to me.\n' $'I stand by my review.\n' "outcome=forfeited" "$RESTATE_UNREAD"
+	lacks "4: ...with no review offered" "$OUT" "review_file="
+	restate_case "and one whose reply passes only in a quote, by the same rule as a review" "$provider" passed $'It looks broadly fine to me.\n' $'> VERDICT: PASS\n' "outcome=forfeited" "$RESTATE_UNREAD"
+	restate_case "a restated $provider issues verdict with no restateFile stays issues, as an issues result does" "$provider" issues $'1. blocking a.txt:2 wrong\n' "" "outcome=issues" "$RESTATED_ISSUES" null
+	is "4: ...with its review" "$(val review_file)" "$A/$REVIEW_AT"
+	restate_case "a $provider pass not reported restated is read from its review, a reply beside it ignored" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=forfeited" "garbled output" false
+	restate_case "and so is one from a helper that predates the field" "$provider" passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\n' "outcome=forfeited" "garbled output" absent
+	restate_case "a restated $provider pass over an empty review is still empty output: the review is checked, not the reply" "$provider" passed "" $'VERDICT: PASS\n' "outcome=forfeited" "empty output"
+done
+restate_case "a restated pass takes its basis from the review" codex passed $'It looks broadly fine to me.\nCHECKED: a.txt against the work item\n' $'VERDICT: PASS\n' "outcome=passed" "$RESTATED_PASS"
+is "4: ...which says what it checked" "$(val basis)" stated
+restate_case "and never from the reply" codex passed $'It looks broadly fine to me.\n' $'VERDICT: PASS\nCHECKED: a.txt\n' "outcome=passed" "$RESTATED_PASS"
+is "4: ...which the review does not" "$(val basis)" unstated
+
 fresh
 echo raw >"$STEER/helper.mode"
 echo '{"schema":"powbox.peer-review-run/v1","outcome":"exploded","reason":""}' >"$STEER/helper.raw"
@@ -595,6 +668,19 @@ proof_case "issues without proof stay issues, with the reason attached" "VERDICT
 1. blocking a.txt:2 wrong" "outcome=issues" "$UNPROVED" unproved
 [ -s "$(val review_file)" ]
 ok "5: ...and keep their review, so no finding is dropped" $?
+restated_proof_case() { # <label> <review text> <reply text> <expected first line> <expected reason> <expected evidence>
+	fresh
+	echo '"opus"' >"$STEER/helper.model"
+	echo true >"$STEER/helper.restated"
+	echo "$RESTATED_PASS" >"$STEER/helper.reason"
+	printf '%s\n' "$2" >"$STEER/helper.review"
+	printf '%s\n' "$3" >"$STEER/helper.restate"
+	OUT="$(peer run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --evidence-base "$BASE_OID")"
+	is "5: $1" "$(first)|$(val reason)|$(val evidence)" "$4|$5|$6"
+}
+restated_proof_case "a restated claude pass is proved by the proof lines of its review" "$(proof zebracrossing | sed 1d)" "VERDICT: PASS" "outcome=passed" "$RESTATED_PASS" proved
+restated_proof_case "and never by proof lines in the reply" "It looks broadly fine to me." "$(proof zebracrossing)" "outcome=forfeited" "$UNPROVED" unproved
+lacks "5: ...whose review is not offered as one" "$OUT" "review_file="
 
 fresh
 OUT="$(peer run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --evidence-base no-such-ref)"
