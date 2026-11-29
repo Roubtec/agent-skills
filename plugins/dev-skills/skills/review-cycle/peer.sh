@@ -159,12 +159,12 @@ WAIT_DEFAULT=520
 SCHEMA='powbox.peer-review-run/v1'
 HELPER_ABSENT='peer-review-run absent from PATH'
 UNUSABLE_REVIEW='helper result carried no usable reviewFile'
+JQ_ABSENT='jq absent from PATH, so no peer-review-run result could be read'
+PROOF_ABSENT='diff evidence unreadable or proof absent'
 # Never `garbled output`, which the batch throttle counts as trouble: a restated
 # verdict this script cannot read is a disagreement with the helper, not a sign
 # of a struggling provider.
 RESTATE_UNREAD='helper result reported a restated verdict that no readable restateFile carries'
-JQ_ABSENT='jq absent from PATH, so no peer-review-run result could be read'
-PROOF_ABSENT='diff evidence unreadable or proof absent'
 PEER_PROC_ROOT=/proc
 POLL="${REVIEW_CYCLE_PEER_POLL_SECONDS:-2}"
 SELF="${BASH_SOURCE[0]}"
