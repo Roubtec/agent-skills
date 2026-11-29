@@ -42,7 +42,7 @@ function check(name, cond, detail) {
     console.error(`NOT ok - ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
-const EXPECTED_CHECKS = 213;
+const EXPECTED_CHECKS = 214;
 
 async function scenario(name, fn) {
   try {
@@ -825,6 +825,17 @@ await scenario("the rebase onto an advanced base starts from its facts", async (
     "the rebaser is handed the facts verbatim, marked verified this turn, with the pinned commit in place of a fetch, and told its validation may be carried by the `after` command this run then reads itself",
     carriedBrief.includes("The facts of this point — verified this turn.") && carriedBrief.includes(FACTS_REPLAY.stdout.trim()) && carriedBrief.includes(`git rev-parse --verify ${ONTO}^{commit}`) && !/git fetch /.test(carriedBrief) && carriedBrief.includes("MAY be carried") && carriedBrief.includes(afterCommand) && carried.calls[at(carried.calls, "rebase-facts-after:002-b")].prompt.includes(afterCommand),
     carriedBrief.slice(0, 200),
+  );
+
+  const sharedFacts = relay(["outcome=replay", `branch=${TIP}`, `onto=${ONTO}`, `fork-point=${FORK}`, "replay=2", "merges=0", "onto-ahead=3", "paths=shared", "onto-path=src/a-feature.ts", "shared=src/a-feature.ts"], 0, { reachesBeyond: false, reachesBeyondWhy: "the merged sibling's own module only" });
+  const shared = await go({ "rebase-facts:002-b": sharedFacts, "rebase:002-b": REPLAY_VALIDATED });
+  const sharedBrief = shared.calls[at(shared.calls, "rebase:002-b")].prompt;
+  check(
+    "a carry offered over facts whose base changed a file the branch touches rests on the files' judgement, and only `outcome=carry` is said to mean a base that changed none of the branch's files",
+    sharedBrief.includes("paths=shared") &&
+      sharedBrief.includes("This replay's validation MAY be carried: this run read each file the base changed and found none reaching beyond itself.") &&
+      sharedBrief.includes("`outcome=carry` — every replayed commit patch-identical, whitespace included, over a base that changed none of this branch's files —"),
+    sharedBrief.slice(sharedBrief.indexOf("6. **Validate"), sharedBrief.indexOf("6. **Validate") + 400),
   );
 
   // Behind a rebaser that carried its validation on its own reading, each of
