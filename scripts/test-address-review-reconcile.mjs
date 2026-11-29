@@ -6465,7 +6465,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "a completion claim over a no-op push whose account does not report the flake re-run accepted is refused as contradicted, the record written, and the lane's standing line says the re-run is still owed",
     noRerun.status === "fixed-publish-failed" &&
-      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `gh run rerun` accepted/.test(noRerun.result.note || "") &&
+      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `address-review-ci rerun` accepted/.test(noRerun.result.note || "") &&
       /thread=tests \/ node {2}tests \/ node — its flake re-run is STILL OWED/.test(noRerunRecord) &&
       /thread=lint \/ markdown {2}lint \/ markdown — NOTHING is owed on it/.test(noRerunRecord) &&
       noRerun.seen.spendPrompts.length === 0,
@@ -6494,10 +6494,10 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "a completion claim over `rerun: true` whose `rerunAccepted` does not cover every run id the lane names is refused as contradicted, the lane's standing line naming the uncovered id as still owed beside the accepted one, and `rerun: true` with no list at all is refused the same way",
     uncoveredRerun.status === "fixed-publish-failed" &&
-      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `gh run rerun` accepted for every run id the lane names/.test(uncoveredRerun.result.note || "") &&
+      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `address-review-ci rerun` accepted for every run id the lane names/.test(uncoveredRerun.result.note || "") &&
       /thread=tests \/ node {2}tests \/ node — its flake re-run is STILL OWED on run id\(s\) 779: run id\(s\) 777 are ALREADY ORDERED and accepted/.test(uncoveredRecord) &&
       uncoveredRerun.seen.spendPrompts.length === 0 &&
-      bareTrue.status === "fixed-publish-failed" && /report no `gh run rerun` accepted for every run id/.test(bareTrue.result.note || "") &&
+      bareTrue.status === "fixed-publish-failed" && /report no `address-review-ci rerun` accepted for every run id/.test(bareTrue.result.note || "") &&
       /thread=tests \/ node {2}tests \/ node — its flake re-run is STILL OWED: the push was a no-op/.test(bareTrue.seen.recordPrompts[0] || ""),
     `${uncoveredRerun.status}: ${(uncoveredRerun.result.note || "").slice(0, 200)} | ${uncoveredRecord.split("\n").filter((l) => /thread=tests/.test(l)).join(" | ").slice(0, 300)} | bare: ${bareTrue.status}`,
   );
@@ -6531,7 +6531,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "a run still in progress excuses only itself: the same claim over a repeated lane whose other run id is accounted for by no answer is refused as contradicted, exactly as before",
     awaitedBesideRefused.status === "fixed-publish-failed" &&
-      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `gh run rerun` accepted for every run id the lane names/.test(awaitedBesideRefused.result.note || "") &&
+      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `address-review-ci rerun` accepted for every run id the lane names/.test(awaitedBesideRefused.result.note || "") &&
       /its flake re-run is STILL OWED/.test(awaitedBesideRefused.seen.recordPrompts[0] || ""),
     `${awaitedBesideRefused.status}: ${(awaitedBesideRefused.result.note || "").slice(0, 300)}`,
   );

@@ -2791,10 +2791,11 @@ const duplicatedRefs = duplicatedItems.map(
 // did not cause, or one structural to fix, to the maintainer as ambiguous with
 // the cause found — the follow-up offered in `detail`, never written, since
 // the choice between fixing here, a task and accepting the red lane is theirs.
-// The one action `flake-rerun` orders is `gh run rerun`, which needs the run
-// id a GitHub Actions details URL carries; a lane whose url names none (a
-// `StatusContext`, an external app's check) would be recorded as re-run while
-// nothing re-ran it, so the kind is admitted on no such lane.
+// The one action `flake-rerun` orders is a workflow re-run, asked for with
+// `address-review-ci rerun` (which runs `gh run rerun --failed`); it needs the
+// run id a GitHub Actions details URL carries, so a lane whose url names none
+// (a `StatusContext`, an external app's check) would be recorded as re-run
+// while nothing re-ran it, and the kind is admitted on no such lane.
 const ACTIONS_RUN_URL = /\/actions\/runs\/\d+(?:[/?#]|$)/;
 const TRIAGE_KINDS = new Set([
   "actionable-fixed",
@@ -2886,7 +2887,7 @@ function dispositionDefect(d) {
     // order to re-run it would re-run a lane that is green or still running —
     // or one the head's rollup does not carry at all (`absent`).
     if (d.kind === "flake-rerun" && gathered.rollup !== "failing") return `it orders a flake re-run on a lane the gather reports as ${JSON.stringify(gathered.rollup)} on this head — a replayed record entry, whose disposition carries the recorded cause and disposition rather than an action`;
-    if (d.kind === "flake-rerun" && !ACTIONS_RUN_URL.test(String(gathered.url || ""))) return "it orders a flake re-run on a lane whose url names no workflow run, and `gh run rerun` is the only action that kind orders — an evidenced flake on such a lane is ambiguous-skipped with the evidence, left for the maintainer to re-run";
+    if (d.kind === "flake-rerun" && !ACTIONS_RUN_URL.test(String(gathered.url || ""))) return "it orders a flake re-run on a lane whose url names no workflow run, and a workflow re-run is the only action that kind orders — an evidenced flake on such a lane is ambiguous-skipped with the evidence, left for the maintainer to re-run";
     // The same lane under every OTHER kind: a replayed entry is disposed of as
     // `already-addressed` with the recorded account carried, and nothing else.
     // `actionable-fixed` or `ambiguous-skipped` on it would publish a fix or a
@@ -3521,7 +3522,7 @@ const contradictedByAccount = unpushedClaim || owedReplies || owedResolves || ow
       unpushedClaim ? "it reports that no push command succeeded (`pushed: false`), which no complete publication reports: step 2's push is where publication starts, and an `Everything up-to-date` no-op already reports true" : "",
       owedReplies ? `${owedReplies} of ${owedKeys.length} thread(s) publication owes a reply report that none reached the PR` : "",
       owedResolves ? `${owedResolves} of ${resolveKeys.length} it owes a resolve report the thread still unresolved` : "",
-      owedReruns ? `${owedReruns} of ${rerunKeys.length} flake-rerun lane(s) it owes a re-run after its no-op push report no \`gh run rerun\` accepted for every run id the lane names (\`rerun: true\` with \`rerunAccepted\` covering them), and name no run still in progress or superseded for the rest — the one action that disposition promises` : "",
+      owedReruns ? `${owedReruns} of ${rerunKeys.length} flake-rerun lane(s) it owes a re-run after its no-op push report no \`address-review-ci rerun\` accepted for every run id the lane names (\`rerun: true\` with \`rerunAccepted\` covering them), and name no run still in progress or superseded for the rest — the one action that disposition promises` : "",
     ].filter(Boolean).join(", and ")}`
   : "";
 const publicationDefect = !publishClaimed
