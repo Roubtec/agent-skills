@@ -1,0 +1,4 @@
+interface:
+  display_name: "Batch Reap"
+  short_description: "Find delivered tasks in history and reap them"
+  default_prompt: "Use $batch-reap to find the tasks delivered since the last task sweep and hand them to $reap-tasks."
