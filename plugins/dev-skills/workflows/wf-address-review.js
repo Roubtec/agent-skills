@@ -288,8 +288,8 @@ const REBASE_SCHEMA = {
     after: { type: "string", description: "Tip SHA after it. REQUIRED whenever noop is true, and equal to `before` there; a no-op naming a moved tip, or naming none, is treated as an unevidenced claim and stops the run." },
     recoveryRef: { type: "string", description: "The recovery ref saved before the first replay, written in full: exactly `refs/pre-rebase/<the branch you rebased>/<the UTC timestamp>`, nothing truncated. REQUIRED whenever ok is true — step 3 saves it unconditionally and is told not to skip it. The caller checks the whole name against the branch it dispatched and the timestamp shape the brief stamps, because a truncated or mistyped value names no backup of this replay while still starting with the right characters." },
     recoveryTip: { type: "string", description: "The OID `recoveryRef` resolves to, read back with `git rev-parse --verify` AFTER the `update-ref`. REQUIRED whenever ok is true, and equal to `before`. A name is a way back only where it is seen resolving to the tip the rebase started from: a ref that was never created, or one left over from another branch's replay, is a report the caller refuses rather than a recovery point." },
-    validationPassed: { type: "boolean", description: "Whether the post-rebase build/tests passed. Report `true` for a no-op rebase, which runs none, and `false` for a carried validation, which runs none either. A rebase that replayed anything must report `true` here to go on unless its validation was carried: the caller requires that value positively, so `false` and an absent field stop the run alike, before any review verdict or push rests on the replay — except where the caller's OWN reading of the brief's `after` command answers `outcome=carry`." },
-    validationCarried: { type: "boolean", description: "True ONLY where the brief said this point's validation may be carried AND the `review-cycle-rebase-facts after` command it spells out answered `outcome=carry`, so you ran no build or test. The caller adopts a replay without validation only on its own reading of that same answer, never on this flag." },
+    validationPassed: { type: "boolean", description: "Whether the post-rebase build/tests passed. Report `true` for a no-op rebase, which runs none, and `false` for a carried validation, which runs none either. A rebase that replayed anything must report `true` here to go on unless it reports `validationCarried: true`: the caller requires that value positively, so a validation that ran and failed and an absent field stop the run alike, before any review verdict or push rests on the replay, whatever any `after` command answered." },
+    validationCarried: { type: "boolean", description: "True ONLY where the brief said this point's validation may be carried AND the `review-cycle-rebase-facts after` command it spells out answered `outcome=carry`, so you ran no build or test. The caller adopts a replay without validation only on its own reading of that same answer, never on this flag, and has the replay validated where its reading does not answer `carry`." },
     carryAnswer: { type: "string", description: "That `after` command's stdout, verbatim, wherever you ran it — in place of a validation outcome on a carry." },
     detail: { type: "string", description: "One line: the target, what was replayed, skipped or resolved, and what validation ran." },
   },
@@ -652,16 +652,13 @@ function readRebaseFacts(command, reply) {
   if (!parsed.ok) return { ok: false, reason: `its output could not be read — ${parsed.reason}` };
   return { ...parsed, stdout: String(reply.stdout), reachesBeyond: reply.reachesBeyond, reachesBeyondWhy: typeof reply.reachesBeyondWhy === "string" ? reply.reachesBeyondWhy : "" };
 }
-// Whether a replay COULD carry, read ahead of the spawn: only that decides
-// whether the rebaser is told its validation may be carried, and whether an
-// `after` reading is taken at all. A replay over a shared file or through a
-// merge can never answer `carry`, and an agent's judgement of the files under
-// the branch is required positively — the script never carries on the helper's
-// answer alone where no agent read them.
+// Whether the rebaser is told its validation may be carried, read ahead of the
+// spawn. A shared file or a merge in range is the helper's own `after` answer
+// to refuse; a change reaching beyond its own file is not, so an agent's
+// judgement of the files under the branch is required positively — the script
+// never carries on the helper's answer alone where no agent read them.
 function rebaseCarryable(facts) {
   if (!facts || !facts.ok || facts.outcome !== "replay") return { carryable: false, reason: facts && !facts.ok ? `no usable \`before\` answer (${facts.reason})` : "the point's facts were not a replay" };
-  if (facts.fields.paths !== "disjoint") return { carryable: false, reason: "the base changed files the branch touches (`paths=shared`)" };
-  if (facts.fields.merges !== "0") return { carryable: false, reason: "a merge is in range, which a replay flattens" };
   if (facts.reachesBeyond !== false) return { carryable: false, reason: facts.reachesBeyond === true ? `the facts agent judged a change under the branch to reach beyond its own file: ${facts.reachesBeyondWhy || "(no reason given)"}` : "no agent reported judging the files the base changed" };
   return { carryable: true, reason: "" };
 }
@@ -680,7 +677,7 @@ function rebaseCarry(facts, after) {
   const judged = facts.lists["onto-path"];
   const read = after.lists["onto-path"];
   if (judged.length !== read.length || read.some((p) => !judged.includes(p))) return { carried: false, reason: "the files `after` says changed underneath the branch are not the ones judged before the spawn", answer: after.stdout };
-  return { carried: true, renderedOn: a["old-tip"], carriedTo: a["new-tip"], answer: after.stdout };
+  return { carried: true, renderedOn: a["old-tip"], carriedTo: a["new-tip"], oldBase: a["old-base"], newBase: a["new-base"], answer: after.stdout };
 }
 // END SHARED SECTION: rebase-facts-reader
 
@@ -776,7 +773,9 @@ ${rebaseLocation(packet)}
 
 Branch: \`${packet.pr.workingBranch}\` (confirm with \`git branch --show-current\`; stop and report if it is anything else).
 This is the ${prePush ? "SECOND" : "FIRST"} of this run's two rebase points: ${prePush
-    ? "the fixes are committed and the branch is about to be reviewed and pushed, so this lands them on the base as it stands NOW — the diff a reviewer reads is then the change itself rather than the base's drift, and the verdict that follows describes the exact tree that gets pushed."
+    ? carryable
+      ? "the fixes are committed and have passed review, and the branch is about to be pushed, so this lands them on the base as it stands NOW. Where step 6 carries this point's validation, the verdict already rendered is carried to the replayed tree; otherwise the replay is reviewed again, so the diff a reviewer reads is the change itself rather than the base's drift, and the verdict that follows describes the exact tree that gets pushed."
+      : "the fixes are committed and the branch is about to be reviewed and pushed, so this lands them on the base as it stands NOW — the diff a reviewer reads is then the change itself rather than the base's drift, and the verdict that follows describes the exact tree that gets pushed."
     : "nothing has been fixed yet, so this puts the fixer on the code as it will look when merged rather than on a stale base."}
 Rebasing twice in one run is deliberate and cannot double-apply: each point pins its base to a commit and rebases onto that, so a base that has not moved since is already an ancestor of \`HEAD\` and git replays nothing — except to flatten a pure-join two-parent merge still in range (step 4 — an octopus halts there unprobed), which moves the tip once and leaves nothing for the second point to redo.${factsSection}
 
@@ -787,11 +786,45 @@ Rebasing twice in one run is deliberate and cannot double-apply: each point pins
 5. **Conflicts — by hunk, in place.** Preserve cleanly auto-merged changes elsewhere in each file. Whole-file \`git checkout --ours\`/\`--theirs\` is safe ONLY after inspecting the merged result and confirming the file carries no cleanly auto-merged content from the other side; otherwise it silently deletes a sibling's already-shipped behavior with no conflict marker left behind.
    - TRIVIAL (import/whitespace/formatting collisions, pure additions, or a patch the new base already represents) → resolve in-file and \`git add\` + \`git rebase --continue\`, or \`git rebase --skip\` for an already-represented commit. Narrate one line each in \`detail\`.
    - BEYOND THAT (a genuine semantic dilemma) → \`git rebase --abort\`, then CONFIRM the tree is clean and idle by step 1's two checks, and report \`halted: true\` with a \`question\` naming the conflicting files, the offending commit, and what the judgment turns on. Never leave the tree mid-rebase, and never guess a resolution: this run is unattended, and addressing review on a wrong base and then force-pushing is worse than not running. If the abort leaves unexpected files, preserve and report them rather than deleting anything.
-${validateLead} the project's build AND its test suite, discovered from \`AGENTS.md\`/\`CLAUDE.md\`, then \`package.json\` scripts, then ecosystem signals. Report the outcome in \`validationPassed\` and what you ran in \`detail\`. A no-op rebase runs none and reports \`validationPassed: true\`. ${prePush
+${validateLead} ${REBASE_VALIDATION_RUN} Report the outcome in \`validationPassed\` and what you ran in \`detail\`. A no-op rebase runs none and reports \`validationPassed: true\`. ${prePush
     ? "A failure here stops the run before the review verdict or the push can rest on the replay"
-    : "A failure here stops the run rather than handing a fixer a branch that does not build for reasons it did not cause"} — report it rather than fixing it, and name the recovery ref so the maintainer can get back. If you redirect any build output to a file, create a UNIQUE directory for it first, OUTSIDE the checkout (\`mktemp -d "\${TMPDIR:-/tmp}/rebase-${point}.XXXXXX"\`) — never a fixed shared scratchpad name, since one session's agents share that directory and a fixed one has crossed results between concurrent runs before.
+    : "A failure here stops the run rather than handing a fixer a branch that does not build for reasons it did not cause"} — report it rather than fixing it, and name the recovery ref so the maintainer can get back. ${rebaseBuildOutput(point)}
 
 Change nothing else: no commits of your own, no push, no PR mutation, no branch creation or deletion. Report \`ok\`, \`halted\`, \`noop\`, \`effectiveBase\`, \`before\`, \`after\`, \`recoveryRef\`, \`recoveryTip\`, \`validationPassed\`, ${carryable ? "\`validationCarried\` and \`carryAnswer\` where you ran the \`after\` command, " : ""}\`detail\`, and \`question\` when you halted.`;
+}
+
+// One wording for what a replay validates and where its build output goes,
+// shared with `rebaseValidatePrompt` so the two validations cannot drift apart.
+const REBASE_VALIDATION_RUN = `the project's build AND its test suite, discovered from \`AGENTS.md\`/\`CLAUDE.md\`, then \`package.json\` scripts, then ecosystem signals.`;
+function rebaseBuildOutput(point) {
+  return `If you redirect any build output to a file, create a UNIQUE directory for it first, OUTSIDE the checkout (\`mktemp -d "\${TMPDIR:-/tmp}/rebase-${point}.XXXXXX"\`) — never a fixed shared scratchpad name, since one session's agents share that directory and a fixed one has crossed results between concurrent runs before.`;
+}
+
+// The validation a rebaser skipped on its own `outcome=carry`, where this run's
+// own reading did not confirm that carry (`reason`): the replay is then
+// validated as any other before anything rests on it.
+const REBASE_VALIDATE_SCHEMA = {
+  type: "object",
+  properties: {
+    validationPassed: { type: "boolean", description: "True only where the build AND the test suite both ran and passed on the branch as the rebase left it. The caller requires that value positively, so `false` and an absent field stop the run alike." },
+    detail: { type: "string", description: "One line: what you ran and how it ended." },
+  },
+  required: ["validationPassed", "detail"],
+};
+function rebaseValidatePrompt(point, packet, reason) {
+  return `Validate the branch the ${point} rebase of a review-addressing run on PR #${packet.pr.number} just replayed, and nothing else. Read \`AGENTS.md\` / \`CLAUDE.md\` first — the build and test commands below come from there. The rebaser ran no validation, on its own \`review-cycle-rebase-facts after\` answer of \`outcome=carry\`, and this run's own reading did not confirm that carry (${reason}), so the replay is validated here like any other before a review verdict or a push rests on it.
+
+${DEPUTY_FINISH_IN_TURN}
+
+${DESTROY_BOUNDARY}
+
+${rebaseLocation(packet)}
+
+Branch: \`${packet.pr.workingBranch}\` (confirm with \`git branch --show-current\`; stop and report if it is anything else).
+
+Run ${REBASE_VALIDATION_RUN} Report the outcome in \`validationPassed\` and what you ran in \`detail\`. A failure stops the run — report it rather than fixing it. ${rebaseBuildOutput(point)}
+
+Change nothing: no edit, no commit, no rebase, no push, no PR mutation.`;
 }
 
 // The facts of one point, read before anything is spawned to rebase: the pin
@@ -1144,7 +1177,7 @@ function publishPrompt(packet, dispositions, flags, deviations, deviationAssessm
   // TWO tips, the verdict rendered on the first and carried to the second. The
   // pushed tree is one no reviewer saw, so the comment says which it is.
   const carriedRecord = carriedVerdict
-    ? `\n\n## Verdict carried across the pre-push rebase\n\nThe passing verdict this publication rests on was rendered on \`${carriedVerdict.renderedOn}\`. The pre-push rebase then replayed the branch onto the fresh base, and \`review-cycle-rebase-facts after\` answered \`outcome=carry\` for that replay — every commit patch-identical, whitespace included, and no file the base changed is one the branch touches — so the verdict and its validation were carried to \`${carriedVerdict.carriedTo}\`, the tip being pushed, with no second review cycle and no post-rebase validation. Carry a section under this exact heading in the summary comment naming both tips and quoting that answer's lines verbatim, so the maintainer can see this tree was published on a carried verdict; do not soften or omit it.\n\n${JSON.stringify({ renderedOn: carriedVerdict.renderedOn, carriedTo: carriedVerdict.carriedTo, answer: String(carriedVerdict.answer || "").split(/\r?\n/).filter((l) => l.trim()) }, null, 2)}`
+    ? `\n\n## Verdict carried across the pre-push rebase\n\nThe passing verdict this publication rests on was rendered on \`${carriedVerdict.renderedOn}\`. The pre-push rebase then replayed the branch onto the fresh base, and \`review-cycle-rebase-facts after\` answered \`outcome=carry\` for that replay — every commit patch-identical, whitespace included, and no file the base changed is one the branch touches — so the verdict and its validation were carried to \`${carriedVerdict.carriedTo}\`, the tip being pushed, with no second review cycle and no post-rebase validation. Carry a section under this exact heading in the summary comment naming both tips and quoting that answer's lines verbatim, so the maintainer can see this tree was published on a carried verdict; do not soften or omit it.\n\nEvery commit this brief cites — each disposition's fix commit, every range in a section above — was made before that replay and was never pushed, so cite each one's replayed counterpart in its place, in step 4's replies and in the summary comment alike: the commit at the same position in \`git rev-list --reverse ${carriedVerdict.newBase}..${carriedVerdict.carriedTo}\` that the cited one holds in \`git rev-list --reverse ${carriedVerdict.oldBase}..${carriedVerdict.renderedOn}\` — the carry proves the two lists pair one for one, in order — with \`${carriedVerdict.oldBase}\` itself standing for \`${carriedVerdict.newBase}\`. Post no pre-replay SHA.\n\n${JSON.stringify({ renderedOn: carriedVerdict.renderedOn, carriedTo: carriedVerdict.carriedTo, answer: String(carriedVerdict.answer || "").split(/\r?\n/).filter((l) => l.trim()) }, null, 2)}`
     : "";
   const closeOutRecord = closeOut
     ? `\n\n## Shipped without re-review — wording-level fixes\n\nThe review cycle concluded through its trivial-round close-out: its last fixer pass (\`${closeOut.range || ""}\`) held only non-semantic fixes, which a read-only diff check confirmed and no reviewer round re-read. Carry a section under this exact heading in the summary comment listing these verbatim, so the maintainer sees what that was; do not soften or omit it.\n\n${JSON.stringify({ edits: closeOut.edits || [], diffCheck: closeOut.verified || "" }, null, 2)}`
@@ -2091,19 +2124,19 @@ const rebaseRecord = {
 // a replay, and every answer the reader refuses, a deputy that threw among
 // them — is delegated exactly as before, with the facts handed over where
 // there are any. At the pre-push point a replay's verdict may then carry, on
-// this run's own `after` reading alone.
+// this run's own `after` reading alone. The pre-push reading runs at the
+// default effort because the carry rests on its `reachesBeyond` judgement.
 async function pointFacts(point, target) {
   let reply = null;
   try {
-    reply = await agent(rebaseFactsPrompt(point, packet, target, rebaseRecord.explicitTarget), { label: `facts-${point}`, schema: REBASE_FACTS_SCHEMA, effort: "low" });
+    reply = await agent(rebaseFactsPrompt(point, packet, target, rebaseRecord.explicitTarget), { label: `facts-${point}`, schema: REBASE_FACTS_SCHEMA, ...(point === "pre-push" ? {} : { effort: "low" }) });
   } catch (e) {
     log(`the ${point} rebase-facts reading threw: ${e && e.message ? e.message : String(e)}`);
   }
   return readRebaseFacts("before", reply);
 }
-async function pointCarry(point, facts, carryable, pinned) {
-  if (!carryable.carryable) return { carried: false, reason: carryable.reason };
-  if (pinned !== facts.fields.onto) return { carried: false, reason: `the rebase landed on \`${pinned}\`, not on \`${facts.fields.onto}\`, the commit its facts were read over` };
+async function pointCarry(point, facts, carryable) {
+  if (!carryable || !carryable.carryable) return { carried: false, reason: carryable ? carryable.reason : `the ${point} point offers no carry` };
   let reply = null;
   try {
     reply = await agent(rebaseCarryPrompt(point, packet, facts), { label: `facts-after-${point}`, schema: REBASE_FACTS_SCHEMA, effort: "low" });
@@ -2111,6 +2144,14 @@ async function pointCarry(point, facts, carryable, pinned) {
     log(`the ${point} rebase-facts \`after\` reading threw: ${e && e.message ? e.message : String(e)}`);
   }
   return rebaseCarry(facts, readRebaseFacts("after", reply));
+}
+async function pointValidate(point, reason) {
+  try {
+    const reply = await agent(rebaseValidatePrompt(point, packet, reason), { label: `validate-${point}`, schema: REBASE_VALIDATE_SCHEMA });
+    return reply && typeof reply === "object" ? reply : { validationPassed: false, detail: "the validation agent returned nothing usable" };
+  } catch (e) {
+    return { validationPassed: false, detail: `the validation agent threw: ${e && e.message ? e.message : String(e)}` };
+  }
 }
 async function rebasePoint(point, target) {
   phase("Rebase");
@@ -2135,6 +2176,7 @@ async function rebasePoint(point, target) {
   }
   const carryable = point === "pre-push" ? rebaseCarryable(facts) : null;
   let carry = null;
+  let validation = null;
   const report = await agent(rebasePrompt(point, packet, target, rebaseRecord.explicitTarget, facts.ok ? facts : null, !!(carryable && carryable.carryable)), {
     label: `rebase-${point}`,
     schema: REBASE_SCHEMA,
@@ -2169,7 +2211,7 @@ async function rebasePoint(point, target) {
     stop: {
       status,
       pr: packet.pr,
-      rebase: { ...rebaseRecord, stoppedAt: { point, target, facts: factsRecord, ...(carry ? { carry } : {}), ...(report || {}) } },
+      rebase: { ...rebaseRecord, stoppedAt: { point, target, facts: factsRecord, ...(carry ? { carry } : {}), ...(validation ? { validation } : {}), ...(report || {}) } },
       ...zeroItemCarrier,
       detail,
       note: recoverySaved
@@ -2235,20 +2277,16 @@ async function rebasePoint(point, target) {
       );
     }
   }
-  // A replay at the pre-push point is read once more, by this run rather than
-  // the rebaser, ahead of the validation a carry stands in for.
-  if (carryable && report.noop !== true) carry = await pointCarry(point, facts, carryable, pinned);
   // Positively, not merely "did not report a failure": the acceptance condition
   // is that build+tests ran after every non-noop rebase, so a replay that
   // reports nothing about validation is as unusable as one that reports a
   // failure — and the two stop the run identically rather than one slipping
-  // through as `undefined !== false`. The one exception is a carry this run read
-  // for itself: a rebaser that skipped validation on its own `after` answer is
-  // otherwise stopped here like any other replay with no passing run.
-  if (report.noop !== true && report.validationPassed !== true && !(carry && carry.carried)) {
+  // through as `undefined !== false`. A validation the rebaser says it carried
+  // is the one exception, settled below once the way back is established.
+  if (report.noop !== true && report.validationPassed !== true && report.validationCarried !== true) {
     return stop(
       "rebase-validation-failed",
-      `The ${point} rebase replayed commits without reporting a PASSING post-rebase build and test run (validationPassed: ${JSON.stringify(report.validationPassed === undefined ? null : report.validationPassed)}): ${report.detail || "no detail reported"}${carry ? ` Nor was its validation carried: ${carry.reason}.` : ""}`,
+      `The ${point} rebase replayed commits without reporting a PASSING post-rebase build and test run (validationPassed: ${JSON.stringify(report.validationPassed === undefined ? null : report.validationPassed)}): ${report.detail || "no detail reported"}`,
     );
   }
   // The way back, required rather than hoped for. Both halves were read above,
@@ -2271,11 +2309,26 @@ async function rebasePoint(point, target) {
       { note: `Nothing was pushed. The branch is where the rebase left it, and \`${recoveryRef}\` was NOT shown resolving to the tip it started from — check that ref yourself before treating it as this branch's way back.` },
     );
   }
-  const record = { point, target, ...report, effectiveBase: pinned, recoveryRef, recoveryTip, facts: factsRecord, ...(carry ? { carry } : {}) };
+  // A carried validation stands only on this run's own reading of the same
+  // `after` answer; short of that, the replay is validated here and goes on as
+  // one the rebaser validated, re-verification included.
+  if (report.noop !== true && report.validationCarried === true) {
+    carry = await pointCarry(point, facts, carryable);
+    if (!carry.carried && report.validationPassed !== true) {
+      validation = await pointValidate(point, carry.reason);
+      if (validation.validationPassed !== true) {
+        return stop(
+          "rebase-validation-failed",
+          `The ${point} rebase ran no post-rebase validation, on its own \`outcome=carry\`, which this run's reading did not confirm (${carry.reason}), and the validation this run then delegated did not pass: ${validation.detail || "no detail reported"}`,
+        );
+      }
+    }
+  }
+  const record = { point, target, ...report, effectiveBase: pinned, recoveryRef, recoveryTip, facts: factsRecord, ...(carry ? { carry } : {}), ...(validation ? { validation, detail: `${report.detail || "no detail reported"}; the carry was not confirmed, so this run validated the replay: ${validation.detail || "passed"}` } : {}) };
   rebaseRecord.points.push(record);
   // The run-level fact the result and the summary comment name: the tip the
   // verdict was rendered on, the tip it was carried to, and the answer.
-  if (carry && carry.carried) rebaseRecord.carriedVerdict = { point, renderedOn: carry.renderedOn, carriedTo: carry.carriedTo, answer: carry.answer };
+  if (carry && carry.carried) rebaseRecord.carriedVerdict = { point, renderedOn: carry.renderedOn, carriedTo: carry.carriedTo, oldBase: carry.oldBase, newBase: carry.newBase, answer: carry.answer };
   // The pinned commit becomes this run's effective review base and the
   // boundary of every range delegated from here on, replacing the ref NAME
   // gather reported. `rebased` latches true across the two points: publication

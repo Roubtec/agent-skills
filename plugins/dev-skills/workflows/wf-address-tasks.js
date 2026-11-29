@@ -3976,13 +3976,15 @@ async function deliverTask(task, ready, remote) {
 
   // The base a merged sibling advanced this branch onto rides beside the
   // cycle's record: it is the guard's doing, not the cycle's, so the carrier
-  // does not know it — nor that the rebase was skipped on its proof, or that
-  // the review was carried across it.
+  // does not know it — nor that the rebase was skipped on its proof, that the
+  // review was carried across it, or that the run validated a replay whose
+  // carry it did not confirm.
   const carried = {
     ...cycleCarried(ready),
     ...(ready.rebasedOnto ? { rebasedOnto: ready.rebasedOnto } : {}),
     ...(ready.rebaseSkipped ? { rebaseSkipped: ready.rebaseSkipped } : {}),
     ...(ready.carriedVerdict ? { carriedVerdict: ready.carriedVerdict } : {}),
+    ...(ready.rebaseValidation ? { rebaseValidation: ready.rebaseValidation } : {}),
   };
   // A PR that exists but whose base was neither verified nor repaired to the
   // recorded one is its own outcome, not a landed delivery: the diff it shows
@@ -4431,16 +4433,13 @@ function readRebaseFacts(command, reply) {
   if (!parsed.ok) return { ok: false, reason: `its output could not be read — ${parsed.reason}` };
   return { ...parsed, stdout: String(reply.stdout), reachesBeyond: reply.reachesBeyond, reachesBeyondWhy: typeof reply.reachesBeyondWhy === "string" ? reply.reachesBeyondWhy : "" };
 }
-// Whether a replay COULD carry, read ahead of the spawn: only that decides
-// whether the rebaser is told its validation may be carried, and whether an
-// `after` reading is taken at all. A replay over a shared file or through a
-// merge can never answer `carry`, and an agent's judgement of the files under
-// the branch is required positively — the script never carries on the helper's
-// answer alone where no agent read them.
+// Whether the rebaser is told its validation may be carried, read ahead of the
+// spawn. A shared file or a merge in range is the helper's own `after` answer
+// to refuse; a change reaching beyond its own file is not, so an agent's
+// judgement of the files under the branch is required positively — the script
+// never carries on the helper's answer alone where no agent read them.
 function rebaseCarryable(facts) {
   if (!facts || !facts.ok || facts.outcome !== "replay") return { carryable: false, reason: facts && !facts.ok ? `no usable \`before\` answer (${facts.reason})` : "the point's facts were not a replay" };
-  if (facts.fields.paths !== "disjoint") return { carryable: false, reason: "the base changed files the branch touches (`paths=shared`)" };
-  if (facts.fields.merges !== "0") return { carryable: false, reason: "a merge is in range, which a replay flattens" };
   if (facts.reachesBeyond !== false) return { carryable: false, reason: facts.reachesBeyond === true ? `the facts agent judged a change under the branch to reach beyond its own file: ${facts.reachesBeyondWhy || "(no reason given)"}` : "no agent reported judging the files the base changed" };
   return { carryable: true, reason: "" };
 }
@@ -4459,7 +4458,7 @@ function rebaseCarry(facts, after) {
   const judged = facts.lists["onto-path"];
   const read = after.lists["onto-path"];
   if (judged.length !== read.length || read.some((p) => !judged.includes(p))) return { carried: false, reason: "the files `after` says changed underneath the branch are not the ones judged before the spawn", answer: after.stdout };
-  return { carried: true, renderedOn: a["old-tip"], carriedTo: a["new-tip"], answer: after.stdout };
+  return { carried: true, renderedOn: a["old-tip"], carriedTo: a["new-tip"], oldBase: a["old-base"], newBase: a["new-base"], answer: after.stdout };
 }
 // END SHARED SECTION: rebase-facts-reader
 
@@ -4475,8 +4474,8 @@ const TASK_REBASE_SCHEMA = {
     after: { type: "string", description: "Tip SHA after it. REQUIRED whenever ok is true." },
     recoveryRef: { type: "string", description: "The recovery ref saved before the first replay, in full: `refs/pre-rebase/<branch>/<UTC stamp>`. REQUIRED whenever ok is true." },
     recoveryTip: { type: "string", description: "The OID `recoveryRef` resolves to, read back after the `update-ref`. REQUIRED whenever ok is true, and equal to `before`." },
-    validationPassed: { type: "boolean", description: "Whether the post-rebase build/tests passed. `true` for a no-op, which runs none, and `false` for a carried validation, which runs none either. A replay must report `true` here to go on unless its validation was carried; `false` and an absent field hold the branch alike, except where the caller's OWN reading of the brief's `after` command answers `outcome=carry`." },
-    validationCarried: { type: "boolean", description: "True ONLY where the brief said this replay's validation may be carried AND the `review-cycle-rebase-facts after` command it spells out answered `outcome=carry`, so you ran no build or test. The caller adopts the replay without validation only on its own reading of that same answer, never on this flag." },
+    validationPassed: { type: "boolean", description: "Whether the post-rebase build/tests passed. `true` for a no-op, which runs none, and `false` for a carried validation, which runs none either. A replay must report `true` here to go on unless it reports `validationCarried: true`; a validation that ran and failed and an absent field hold the branch alike, whatever any `after` command answered." },
+    validationCarried: { type: "boolean", description: "True ONLY where the brief said this replay's validation may be carried AND the `review-cycle-rebase-facts after` command it spells out answered `outcome=carry`, so you ran no build or test. The caller adopts the replay without validation only on its own reading of that same answer, never on this flag, and has the replay validated and re-reviewed where its reading does not answer `carry`." },
     carryAnswer: { type: "string", description: "That `after` command's stdout, verbatim, wherever you ran it — in place of a validation outcome on a carry." },
     pushed: { type: "boolean", description: "Whether the rebased tip was pushed over the branch's remote copy with the lease this brief spells out. False on a no-op, on a no-remote run, and where the push failed (say why in `detail`)." },
     detail: { type: "string", description: "One line: the target, what was replayed, skipped or resolved, what validation ran, and the push outcome." },
@@ -4541,10 +4540,41 @@ The \`git update-ref refs/pre-rebase/...\` snapshot of step 3, the rebase of ste
 3. **Save the recovery ref, then read it back.** \`ts="$(date -u +%Y%m%d-%H%M%S)"\`, \`before="$(git rev-parse --verify HEAD)"\`, then \`git update-ref ${shq(`refs/pre-rebase/${task.branch}/`)}"$ts" "$before"\` and prove it resolves to \`$before\`. Report the ref in full as \`recoveryRef\`, the read-back OID as \`recoveryTip\`, and the pre-rebase tip as \`before\`.
 4. **Rebase — merges in the range first.** \`git rev-list --merges <effectiveBase>..HEAD\`: a merge carrying its own content (\`git show --remerge-diff <it>\` prints a delta; an octopus merge is treated as content-bearing unprobed) halts the step unrebased — report \`halted: true\` with a \`question\` naming it. Otherwise \`git rebase --no-update-refs --no-rebase-merges <effectiveBase>\`. Nothing replayed and the tip unchanged is the expected no-op: report \`noop: true\` with \`before\` equal to \`after\`, run no validation, push nothing, and you are done.
 5. **Conflicts — by hunk, in place.** Resolve only what the skill classifies as TRIVIAL (import/whitespace/formatting collisions, pure additions, a patch the new base already represents — \`git rebase --skip\` for that one). One narrowing of that recipe: a commit that ADDS a file the new base already holds is "already represented" only when the two adds are byte-identical (\`git diff --quiet REBASE_HEAD <effectiveBase> -- <path>\` for every such file) — the recipe's existence test is not a content test, and a same-path add on both sides with different content is the duplicate-or-different question this rebase exists to surface, so it is a halt, never a \`--skip\`. Anything beyond that — a genuine semantic dilemma, which is what a clash with an already-merged sibling looks like from here — is \`git rebase --abort\`, then CONFIRM the tree is clean and idle by step 1's checks, and \`halted: true\` with a \`question\` naming the conflicting files, the offending commit, and what the judgment turns on. Never leave the tree mid-rebase and never guess a resolution: this run is unattended.
-${validateLead} the project's build AND its test suite, discovered from \`AGENTS.md\`/\`CLAUDE.md\`, then \`package.json\` scripts, then ecosystem signals. Report \`validationPassed\` and what you ran in \`detail\`; a failure holds the branch rather than being fixed here, so report it and name the recovery ref. If you redirect any build output to a file, create a UNIQUE directory for it first, OUTSIDE every worktree (\`mktemp -d "\${TMPDIR:-/tmp}/task-rebase.XXXXXX"\`) — never a fixed shared scratchpad name, since one session's agents share that directory, and never inside this worktree, whose tree the delivery step reads.
+${validateLead} ${TASK_REBASE_VALIDATION_RUN} Report \`validationPassed\` and what you ran in \`detail\`; a failure holds the branch rather than being fixed here, so report it and name the recovery ref. ${TASK_REBASE_BUILD_OUTPUT}
 ${pushLine}
 
 Change nothing else: no commits of your own, no PR mutation, no branch creation or deletion. Report \`ok\`, \`halted\`, \`noop\`, \`effectiveBase\`, \`before\`, \`after\`, \`recoveryRef\`, \`recoveryTip\`, \`validationPassed\`, ${carryable ? "\`validationCarried\` and \`carryAnswer\` where you ran the \`after\` command, " : ""}\`pushed\`, \`detail\`, and \`question\` when you halted.`;
+}
+
+// One wording for what a replay validates and where its build output goes,
+// shared with `taskRebaseValidatePrompt` so the two validations cannot drift
+// apart.
+const TASK_REBASE_VALIDATION_RUN = `the project's build AND its test suite, discovered from \`AGENTS.md\`/\`CLAUDE.md\`, then \`package.json\` scripts, then ecosystem signals.`;
+const TASK_REBASE_BUILD_OUTPUT = `If you redirect any build output to a file, create a UNIQUE directory for it first, OUTSIDE every worktree (\`mktemp -d "\${TMPDIR:-/tmp}/task-rebase.XXXXXX"\`) — never a fixed shared scratchpad name, since one session's agents share that directory, and never inside this worktree, whose tree the delivery step reads.`;
+
+// The validation a rebaser skipped on its own `outcome=carry`, where this run's
+// own reading did not confirm that carry (`reason`): the replay is then
+// validated and re-reviewed as any other before it delivers.
+const TASK_REBASE_VALIDATE_SCHEMA = {
+  type: "object",
+  properties: {
+    validationPassed: { type: "boolean", description: "True only where the build AND the test suite both ran and passed on the branch as the rebase left it. The caller requires that value positively, so `false` and an absent field hold the branch alike." },
+    detail: { type: "string", description: "One line: what you ran and how it ended." },
+  },
+  required: ["validationPassed", "detail"],
+};
+function taskRebaseValidatePrompt(task, reason) {
+  return `Validate this task branch as the rebase onto its advanced base just left it, and nothing else. Read \`AGENTS.md\` / \`CLAUDE.md\` first — the build and test commands come from there. The rebaser ran no validation, on its own \`review-cycle-rebase-facts after\` answer of \`outcome=carry\`, and this run's own reading did not confirm that carry (${reason}), so the replay is validated here like any other before it is re-reviewed and delivered.
+
+${DEPUTY_FINISH_IN_TURN}
+
+${DESTROY_BOUNDARY}
+
+${worktreeContract(task)}
+
+Run ${TASK_REBASE_VALIDATION_RUN} Report \`validationPassed\` and what you ran in \`detail\`; a failure holds the branch rather than being fixed here, so report it. ${TASK_REBASE_BUILD_OUTPUT}
+
+Change nothing: no edit, no commit, no rebase, no push, no PR mutation.`;
 }
 
 // The facts the rebase starts from, read before anything is spawned to rebase:
@@ -4609,7 +4639,7 @@ async function rebaseOntoAdvancedBase(task, result, advance, remote, peerMode, o
   phase("Rebase onto advanced base");
   let factsReply = null;
   try {
-    factsReply = await agent(taskRebaseFactsPrompt(task, advance, remote), { label: `rebase-facts:${task.slug}`, schema: REBASE_FACTS_SCHEMA, effort: "low" });
+    factsReply = await agent(taskRebaseFactsPrompt(task, advance, remote), { label: `rebase-facts:${task.slug}`, schema: REBASE_FACTS_SCHEMA });
   } catch (e) {
     log(`rebase-facts reading of ${task.slug} threw: ${e && e.message ? e.message : String(e)}`);
   }
@@ -4685,12 +4715,15 @@ async function rebaseOntoAdvancedBase(task, result, advance, remote, peerMode, o
   if (!TASK_REBASE_OID.test(before) || !recoveryNamed || String(report.recoveryTip || "").trim() !== before) {
     return hold(`the rebase replayed onto \`${advance.target}\` without proving its way back: it reported ${JSON.stringify(report.before === undefined ? null : report.before)} as the pre-rebase tip, ${JSON.stringify(report.recoveryRef === undefined ? null : report.recoveryRef)} as the recovery ref (expected \`${recoveryPrefix}<YYYYmmdd-HHMMSS>\`), and ${JSON.stringify(report.recoveryTip === undefined ? null : report.recoveryTip)} as what that ref resolves to; a replayed tip is accepted only with the saved tip it rewrote in evidence, so the branch is held before delivery — check the pre-rebase refs under \`${recoveryPrefix}\` yourself before treating any as this branch's way back`);
   }
-  // This run's own `after` reading, ahead of the validation and the re-review
-  // a carry stands in for; a rebaser that skipped validation on its own
-  // `carry` is otherwise held here like any replay with no passing run.
-  if (TASK_REBASE_OID.test(after)) {
+  if (!TASK_REBASE_OID.test(after) || (report.validationPassed !== true && report.validationCarried !== true)) {
+    return hold(`the rebase replayed onto \`${advance.target}\` but ${report.validationPassed === true || report.validationCarried === true ? "reported no full post-rebase tip" : "its validation did not pass"}: ${report.detail || "(no detail reported)"}; branch held before delivery — the recovery ref ${recoveryRef} is the way back`);
+  }
+  // A carried validation stands only on this run's own reading of the same
+  // `after` answer; short of that, the replay is validated here and then
+  // re-reviewed as one the rebaser validated.
+  let validation = null;
+  if (report.validationCarried === true) {
     if (!carryable.carryable) carry = { carried: false, reason: carryable.reason };
-    else if (effectiveBase !== facts.fields.onto) carry = { carried: false, reason: `the rebase landed on \`${effectiveBase}\`, not on \`${facts.fields.onto}\`, the commit its facts were read over` };
     else {
       let afterReply = null;
       try {
@@ -4700,13 +4733,20 @@ async function rebaseOntoAdvancedBase(task, result, advance, remote, peerMode, o
       }
       carry = rebaseCarry(facts, readRebaseFacts("after", afterReply));
     }
+    if (!carry.carried && report.validationPassed !== true) {
+      try {
+        validation = await agent(taskRebaseValidatePrompt(task, carry.reason), { label: `rebase-validate:${task.slug}`, schema: TASK_REBASE_VALIDATE_SCHEMA });
+      } catch (e) {
+        validation = { validationPassed: false, detail: `the validation agent threw: ${e && e.message ? e.message : String(e)}` };
+      }
+      if (!validation || validation.validationPassed !== true) {
+        return hold(`the rebase replayed onto \`${advance.target}\` and ran no validation, on its own \`outcome=carry\`, which this run's reading did not confirm (${carry.reason}), and the validation this run then delegated did not pass: ${(validation && validation.detail) || "(no detail reported)"}; branch held before delivery${report.pushed === true ? " with the replayed tip already on its remote copy" : ""} — the recovery ref ${recoveryRef} is the way back`, { rebaseValidation: validation });
+      }
+    }
   }
   const carriedOver = !!(carry && carry.carried);
-  if (!TASK_REBASE_OID.test(after) || (report.validationPassed !== true && !carriedOver)) {
-    return hold(`the rebase replayed onto \`${advance.target}\` but ${report.validationPassed === true || carriedOver ? "reported no full post-rebase tip" : `its validation did not pass${carry ? ` and was not carried (${carry.reason})` : ""}`}: ${report.detail || "(no detail reported)"}; branch held before delivery — the recovery ref ${recoveryRef} is the way back`);
-  }
   if (remote && report.pushed !== true) {
-    return hold(`the rebase replayed and validated but the rebased tip was not pushed (${report.detail || "no detail"}); branch held before delivery so the remote copy is not left behind the reviewed tree`);
+    return hold(`the rebase replayed and ${carriedOver ? "carried its validation" : "validated"} but the rebased tip was not pushed (${report.detail || "no detail"}); branch held before delivery so the remote copy is not left behind the reviewed tree`);
   }
   if (advance.retarget) { task.base = advance.target; onRetarget(); }
   // Carried, the review the branch passed stands for the replayed tip, and the
@@ -4731,7 +4771,7 @@ async function rebaseOntoAdvancedBase(task, result, advance, remote, peerMode, o
   }
   const { verdict, reviewed, coverage, freshAssessments } = reReview;
   if (reviewed && !coverage.unassessed.length) {
-    return { result: { ...result, notes: verdict.notes || result.notes, ...freshAssessments, ...collisionReviewedRecord(result), ...collisionReReviewFlakeRecord(result, verdict), rebasedOnto: effectiveBase } };
+    return { result: { ...result, notes: verdict.notes || result.notes, ...freshAssessments, ...collisionReviewedRecord(result), ...collisionReReviewFlakeRecord(result, verdict), rebasedOnto: effectiveBase, ...(validation ? { rebaseValidation: validation } : {}) } };
   }
   if (reviewed) {
     return hold("the rebased branch passed fresh re-review but left a deviation from a LOCKED decision unassessed; held before delivery — re-review this branch and record the in-spec route and a RATIFY/CONFORM recommendation for each deviation named below, without conforming, rewording, or dropping it", { unassessedDeviations: coverage.unassessed, ...freshAssessments });

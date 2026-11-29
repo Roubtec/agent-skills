@@ -995,6 +995,9 @@ const FIXTURES = {
       ["taskRebaseFactsPrompt (no remote)", (f) => f.taskRebaseFactsPrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false), NO_BUILD],
     ],
     taskRebaseCarryPrompt: [["taskRebaseCarryPrompt", (f) => f.taskRebaseCarryPrompt(task, rebaseFacts), NO_BUILD]],
+    // The validation of a replay whose carry the run's own reading did not
+    // confirm: the rebaser's own build, sent where the rebaser's goes.
+    taskRebaseValidatePrompt: [["taskRebaseValidatePrompt", (f) => f.taskRebaseValidatePrompt(task, "no usable `after` answer (the command was not run)"), TASK_REBASE_TEMP_DIRECTORY]],
     // The terminal obligation on a pushed branch left without a PR: a PR retry
     // and a guarded remote delete, no build.
     orphanReconcilePrompt: [["orphanReconcilePrompt", (f) => f.orphanReconcilePrompt(task, { slug: task.slug, branch: task.branch, base: task.base, status: "pushed-no-pr", taskNumbers: ["042"] }), NO_BUILD]],
@@ -1049,6 +1052,12 @@ const FIXTURES = {
     rebaseCarryPrompt: [
       ["rebaseCarryPrompt (inline)", (f) => f.rebaseCarryPrompt("pre-push", publishPacket, rebaseFacts), NO_BUILD],
       ["rebaseCarryPrompt (worktree mode)", (f) => f.rebaseCarryPrompt("pre-push", publishPacketWorktree, rebaseFacts), NO_BUILD],
+    ],
+    // The validation of a replay whose carry the run's own reading did not
+    // confirm: the rebaser's own build, sent where the rebaser's goes.
+    rebaseValidatePrompt: [
+      ["rebaseValidatePrompt (inline)", (f) => f.rebaseValidatePrompt("pre-push", publishPacket, "no usable `after` answer (the command was not run)"), rebaseTempDirectory("pre-push")],
+      ["rebaseValidatePrompt (worktree mode)", (f) => f.rebaseValidatePrompt("pre-push", publishPacketWorktree, "`after` answered `outcome=verify`"), rebaseTempDirectory("pre-push")],
     ],
     // The disposition record's one PR write. It branches on the working
     // location exactly as `publishPrompt` does — and only the worktree arm tells

@@ -42,7 +42,7 @@ function check(name, cond, detail) {
     console.error(`NOT ok - ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
-const EXPECTED_CHECKS = 209;
+const EXPECTED_CHECKS = 213;
 
 async function scenario(name, fn) {
   try {
@@ -827,16 +827,42 @@ await scenario("the rebase onto an advanced base starts from its facts", async (
     carriedBrief.slice(0, 200),
   );
 
+  // Behind a rebaser that carried its validation on its own reading, each of
+  // these leaves the carry unconfirmed: this run validates, then re-reviews.
+  const VALIDATED = { validationPassed: true, detail: "build and tests passed" };
   for (const [what, after] of [
     ["answers `verify`", AFTER_VERIFY],
     ["returns no answer", FACTS_UNSCRIPTED],
     ["throws", new Error("after deputy crashed")],
     ["answers `carry` beside exit status 3", { ...AFTER_CARRY, exitStatus: 3 }],
   ]) {
-    const o = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_VALIDATED, "rebase-facts-after:002-b": after });
+    const o = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_CARRIED, "rebase-facts-after:002-b": after, "rebase-validate:002-b": VALIDATED });
     const b = by(o.results, "002-b");
-    check(`a replay whose \`after\` reading ${what} is re-reviewed exactly as before`, b.status === "done" && labels(o.calls).includes("re-review:002-b") && !b.carriedVerdict, JSON.stringify({ labels: labels(o.calls), b }));
+    check(
+      `a replay whose \`after\` reading ${what} is validated by this run and re-reviewed exactly as before`,
+      b.status === "done" && !b.carriedVerdict && b.rebaseValidation && b.rebaseValidation.validationPassed === true && at(o.calls, "rebase-validate:002-b") > at(o.calls, "rebase-facts-after:002-b") && at(o.calls, "re-review:002-b") > at(o.calls, "rebase-validate:002-b"),
+      JSON.stringify({ labels: labels(o.calls), b }),
+    );
   }
+  const validatedOnly = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_VALIDATED, "rebase-facts-after:002-b": AFTER_CARRY });
+  check(
+    "a rebaser that validated takes no `after` reading and is re-reviewed exactly as before",
+    by(validatedOnly.results, "002-b").status === "done" && !labels(validatedOnly.calls).includes("rebase-facts-after:002-b") && labels(validatedOnly.calls).includes("re-review:002-b") && !by(validatedOnly.results, "002-b").carriedVerdict,
+    JSON.stringify(labels(validatedOnly.calls)),
+  );
+  const failedValidation = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": { ...REPLAY_VALIDATED, validationPassed: false, pushed: false, detail: "replayed 2 commits; tests failed" }, "rebase-facts-after:002-b": AFTER_CARRY });
+  const fb = by(failedValidation.results, "002-b");
+  check(
+    "a validation that ran and failed holds the branch whatever the `after` reading would answer: none is taken and no PR opens",
+    fb.status === "rebase-hold" && /its validation did not pass: replayed 2 commits; tests failed/.test(fb.detail) && !labels(failedValidation.calls).includes("rebase-facts-after:002-b") && !labels(failedValidation.calls).includes("pr:002-b"),
+    JSON.stringify(fb),
+  );
+  const carriedUnpushed = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": { ...REPLAY_CARRIED, pushed: false }, "rebase-facts-after:002-b": AFTER_CARRY });
+  check(
+    "a carried replay its rebaser did not push is held as one that carried its validation, not one that validated",
+    by(carriedUnpushed.results, "002-b").status === "rebase-hold" && /the rebase replayed and carried its validation but the rebased tip was not pushed/.test(by(carriedUnpushed.results, "002-b").detail),
+    JSON.stringify(by(carriedUnpushed.results, "002-b")),
+  );
 
   for (const [what, facts] of [
     ["judged a change under the branch to reach beyond its own file", { ...FACTS_REPLAY, reachesBeyond: true, reachesBeyondWhy: "package.json moved" }],
@@ -846,13 +872,18 @@ await scenario("the rebase onto an advanced base starts from its facts", async (
     check(`a facts deputy that ${what} carries nothing: no carry is offered, no \`after\` reading is taken, and the branch is re-reviewed`, by(o.results, "002-b").status === "done" && labels(o.calls).includes("re-review:002-b") && !labels(o.calls).includes("rebase-facts-after:002-b") && !/MAY be carried/.test(o.calls[at(o.calls, "rebase:002-b")].prompt), JSON.stringify(labels(o.calls)));
   }
 
-  const unconfirmed = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_CARRIED });
-  const ub = by(unconfirmed.results, "002-b");
-  check(
-    "a rebaser's own `carry` is never the caller's: unconfirmed, its skipped validation holds the branch with no PR",
-    ub.status === "rebase-hold" && /validation did not pass and was not carried/.test(ub.detail) && !labels(unconfirmed.calls).includes("pr:002-b") && !labels(unconfirmed.calls).includes("re-review:002-b"),
-    JSON.stringify(ub),
-  );
+  for (const [what, validation] of [
+    ["fails", { validationPassed: false, detail: "tests failed after the replay" }],
+    ["throws", new Error("validation deputy crashed")],
+  ]) {
+    const unconfirmed = await go({ "rebase-facts:002-b": FACTS_REPLAY, "rebase:002-b": REPLAY_CARRIED, "rebase-validate:002-b": validation });
+    const ub = by(unconfirmed.results, "002-b");
+    check(
+      `a rebaser's own \`carry\` is never the caller's: unconfirmed, the replay is validated by this run, and a validation that ${what} holds the branch with no PR`,
+      ub.status === "rebase-hold" && /which this run's reading did not confirm/.test(ub.detail) && /tests failed after the replay|validation deputy crashed/.test(ub.detail) && /with the replayed tip already on its remote copy/.test(ub.detail) && !labels(unconfirmed.calls).includes("pr:002-b") && !labels(unconfirmed.calls).includes("re-review:002-b"),
+      JSON.stringify(ub),
+    );
+  }
 });
 
 // 9. The batch body composes it all: source-level pins the scenarios cannot see.
