@@ -958,6 +958,7 @@ const FIXTURES = {
       ["prPrompt (no remote)", (f) => f.prPrompt(task, { notes: "", deviations: [] }, false), NO_BUILD],
       ["prPrompt (remote, deviation + assessment)", (f) => f.prPrompt(task, { notes: "caveat", deviations, deviationAssessments }, true), NO_BUILD],
       ["prPrompt (remote, deviation, cycle recorded no assessment)", (f) => f.prPrompt(task, { notes: "", deviations, deviationAssessments: [] }, true), NO_BUILD],
+      ["prPrompt (remote, verdict carried across the rebase)", (f) => f.prPrompt(task, { notes: "", deviations: [], carriedVerdict: { renderedOn: "a".repeat(40), carriedTo: "d".repeat(40), answer: "outcome=carry\n" } }, true), NO_BUILD],
     ],
     cleanupNote: [["cleanupNote", (f) => f.cleanupNote(task), NO_BUILD]],
     // The pipelined guard's scan (task 033) branches on whether the run has
@@ -981,7 +982,19 @@ const FIXTURES = {
     taskRebasePrompt: [
       ["taskRebasePrompt (remote)", (f) => f.taskRebasePrompt(task, { reason: "sibling `task/041-a` merged into its base `main`", target: "main", retarget: false }, true), TASK_REBASE_TEMP_DIRECTORY],
       ["taskRebasePrompt (no remote)", (f) => f.taskRebasePrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false), TASK_REBASE_TEMP_DIRECTORY],
+      // Task 063a's arms: handed the facts and the pinned commit, and told its
+      // validation may be carried — which still orders the build on every
+      // answer but `carry`.
+      ["taskRebasePrompt (remote, handed the facts, a carry offered)", (f) => f.taskRebasePrompt(task, { reason: "sibling `task/041-a` merged into its base `main`", target: "main", retarget: false }, true, rebaseFacts, true), TASK_REBASE_TEMP_DIRECTORY],
+      ["taskRebasePrompt (no remote, handed the facts)", (f) => f.taskRebasePrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false, rebaseFacts, false), TASK_REBASE_TEMP_DIRECTORY],
     ],
+    // The read-only readings either side of that rebase (task 063a): one
+    // command each, no build; the facts reading pins like the rebaser does.
+    taskRebaseFactsPrompt: [
+      ["taskRebaseFactsPrompt (remote)", (f) => f.taskRebaseFactsPrompt(task, { reason: "sibling `task/041-a` merged into its base `main`", target: "main", retarget: false }, true), NO_BUILD],
+      ["taskRebaseFactsPrompt (no remote)", (f) => f.taskRebaseFactsPrompt(task, { reason: "its recorded base `task/041-a` merged into `main`", target: "main", retarget: true }, false), NO_BUILD],
+    ],
+    taskRebaseCarryPrompt: [["taskRebaseCarryPrompt", (f) => f.taskRebaseCarryPrompt(task, rebaseFacts), NO_BUILD]],
     // The terminal obligation on a pushed branch left without a PR: a PR retry
     // and a guarded remote delete, no build.
     orphanReconcilePrompt: [["orphanReconcilePrompt", (f) => f.orphanReconcilePrompt(task, { slug: task.slug, branch: task.branch, base: task.base, status: "pushed-no-pr", taskNumbers: ["042"] }), NO_BUILD]],

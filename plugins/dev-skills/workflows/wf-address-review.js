@@ -736,6 +736,12 @@ function rebaseLocation(packet) {
     ? `Your working location is the worktree \`${packet.pr.worktree}\`. Before anything else, \`cd\` into it and verify \`git rev-parse --show-toplevel\` prints exactly that path; if not, STOP and report \`ok: false\`. Every command below runs there, and the main checkout — which is on some other branch — is none of this run's business.`
     : `You work in the repository's current checkout, which is on the branch this run is addressing. Do NOT create a worktree and do NOT switch branches: the branch advances under whoever is standing on it, which is this mode's contract rather than a surprise.`;
 }
+// The working location as the helper's `-C` operand: the attached worktree by
+// its literal path, since an agent's shell keeps no directory from one tool call
+// to the next, and inline the checkout the agent starts in, which is this one.
+function rebaseFactsDir(packet) {
+  return packet.pr && packet.pr.worktree ? shq(packet.pr.worktree) : '"$(git rev-parse --show-toplevel)"';
+}
 // The helper's answer handed on as the bytes it printed, in a fence longer than
 // any backtick run inside it, since a path may carry one.
 function rebaseFactsBlock(stdout) {
@@ -753,7 +759,7 @@ function rebasePrompt(point, packet, target, explicitTarget, facts, carryable) {
   const pin = facts
     ? `This point's target \`${target}\` was pinned ahead of your spawn, to \`${onto}\` — the \`onto=\` of the facts above — so fetch NOTHING for it. Confirm it names a commit here with \`git rev-parse --verify ${onto}^{commit}\`, which must print exactly that OID; where it does not, report \`ok: false\` naming what it printed, and substitute nothing.`
     : rebasePinStep(packet, target, explicitTarget);
-  const afterCommand = facts ? `review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" after --old-base ${facts.fields["fork-point"]} --old-tip ${facts.fields.branch} --new-base ${onto}` : "";
+  const afterCommand = facts ? `review-cycle-rebase-facts -C ${rebaseFactsDir(packet)} after --old-base ${facts.fields["fork-point"]} --old-tip ${facts.fields.branch} --new-base ${onto}` : "";
   const factsSection = facts
     ? `\n\n**The facts of this point — verified this turn.** \`review-cycle-rebase-facts before\` (the \`review-cycle\` skill's \`rebase-facts.sh\`, on PATH) read these from the repository's objects immediately before you were spawned, over the pinned base, and \`review-cycle-rebase-facts --help\` defines every line. Take them as read rather than working them out again by hand: \`fork-point=\` is where this branch's own commits start, \`replay=\` how many a rebase here replays at most, each \`merge=\` a merge in that range (step 4 still probes every one), and \`onto-path=\`/\`shared=\` the files that change underneath the branch and the ones it touches too, which is where a conflict can arise.\n\n${rebaseFactsBlock(facts.stdout)}`
     : "";
@@ -805,7 +811,7 @@ ${DESTROY_BOUNDARY}
 ${rebaseLocation(packet)}
 
 1. **Pin the target.** ${rebasePinStep(packet, target, explicitTarget)} Where the pin fails, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and what you tried in \`detail\`, and STOP.
-2. **Read the facts.** Run exactly this, ONCE, with the full OID step 1 printed: \`review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" before --onto <that OID>\`. It is the dev-skills plugin's own script — the \`review-cycle\` skill's \`rebase-facts.sh\` — on PATH for this session; it reads objects and writes nothing, no ref, index or working tree, and fetches nothing. Where the shell cannot find it, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and \`detail\` "rebase-facts helper not found", and STOP — never work the facts out by hand in its place.
+2. **Read the facts.** Run exactly this, ONCE, with the full OID step 1 printed: \`review-cycle-rebase-facts -C ${rebaseFactsDir(packet)} before --onto <that OID>\`. It is the dev-skills plugin's own script — the \`review-cycle\` skill's \`rebase-facts.sh\` — on PATH for this session; it reads objects and writes nothing, no ref, index or working tree, and fetches nothing. Where the shell cannot find it, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and \`detail\` "rebase-facts helper not found", and STOP — never work the facts out by hand in its place.
 3. **Report what it printed.** \`ran: true\`, \`exitStatus\` exactly as the shell reported it, and \`stdout\` VERBATIM — every line, in order, unedited and unsummarized — with \`stderr\` verbatim too where it exited anything but 0. Exit 0 is an answer; 1 is a failure (a commit that does not resolve, histories with no common ancestor) and 64 a usage error: report either as it happened and re-run nothing. Interpret nothing: the workflow parses the output itself.${prePush ? `
 4. **Judge the files changing underneath the branch.** Where the first line is \`outcome=replay\`, each \`onto-path=\` line names a file that differs between the branch's \`fork-point=\` and the pinned \`onto=\`. The helper answers for those files alone, and the review verdict this branch already passed is carried across the replay only where none of those changes reaches beyond its own file: build or lint configuration, a dependency manifest or lockfile, a generated contract, CI or test configuration, or tooling another file loads can change how the branch builds or behaves without touching any file it touches. Read each one its name does not settle (\`git diff <fork-point> <onto> -- <path>\`, both OIDs from the output), then report \`reachesBeyond: true\`, naming the file(s) and why in \`reachesBeyondWhy\`, where ANY does — or \`reachesBeyond: false\` only where you read every one and none does. Where the outcome is anything else, or the command did not run, leave both out.` : ""}`;
 }
@@ -823,7 +829,7 @@ ${DESTROY_BOUNDARY}
 
 ${rebaseLocation(packet)}
 
-1. Run exactly this, ONCE: \`review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" after --old-base ${f["fork-point"]} --old-tip ${f.branch} --new-base ${f.onto}\`. It is the dev-skills plugin's own script — the \`review-cycle\` skill's \`rebase-facts.sh\` — on PATH for this session; it compares the replayed commits with the ones the branch held before the rebase, from objects alone, writes nothing and fetches nothing. Where the shell cannot find it, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and \`detail\` "rebase-facts helper not found", and STOP — never compare the commits by hand in its place.
+1. Run exactly this, ONCE: \`review-cycle-rebase-facts -C ${rebaseFactsDir(packet)} after --old-base ${f["fork-point"]} --old-tip ${f.branch} --new-base ${f.onto}\`. It is the dev-skills plugin's own script — the \`review-cycle\` skill's \`rebase-facts.sh\` — on PATH for this session; it compares the replayed commits with the ones the branch held before the rebase, from objects alone, writes nothing and fetches nothing. Where the shell cannot find it, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and \`detail\` "rebase-facts helper not found", and STOP — never compare the commits by hand in its place.
 2. Report \`ran: true\`, \`exitStatus\` exactly as the shell reported it, and \`stdout\` VERBATIM — every line, in order, unedited and unsummarized — with \`stderr\` verbatim too where it exited anything but 0 or 3. Exit 0 and 3 are both answers: 3 says the replay does not carry a verdict by itself, which is a finding and not a failure. 1 is a failure and 64 a usage error: report either as it happened and re-run nothing. Interpret nothing: the workflow parses the output itself.`;
 }
 
