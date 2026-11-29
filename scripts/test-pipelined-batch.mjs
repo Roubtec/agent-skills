@@ -833,7 +833,7 @@ await scenario("the rebase onto an advanced base starts from its facts", async (
   check(
     "a carry offered over facts whose base changed a file the branch touches rests on the files' judgement, and only `outcome=carry` is said to mean a base that changed none of the branch's files",
     sharedBrief.includes("paths=shared") &&
-      sharedBrief.includes("This replay's validation MAY be carried: this run read each file the base changed and found none reaching beyond itself.") &&
+      sharedBrief.includes("This replay's validation MAY be carried: this run judged each file the base changed and found none reaching beyond itself.") &&
       sharedBrief.includes("`outcome=carry` — every replayed commit patch-identical, whitespace included, over a base that changed none of this branch's files —"),
     sharedBrief.slice(sharedBrief.indexOf("6. **Validate"), sharedBrief.indexOf("6. **Validate") + 400),
   );
