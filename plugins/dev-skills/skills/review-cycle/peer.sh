@@ -120,8 +120,8 @@
 #
 # The review outcomes are passed, issues, unavailable, timeout, forfeited and
 # failed. Only passed and issues carry a review; none of the six blocks the
-# caller. The verdict is read from the review text on both paths, by the rule
-# `peer-review-run` applies: a verdict line naming issues decides wherever it
+# caller. The verdict is read on both paths by the rule `peer-review-run`
+# applies: a verdict line naming issues decides wherever it
 # stands, and a pass counts only unquoted, outside code, with no issue word
 # after it. A review with no such line is forfeited (`garbled output`, or
 # `empty output` for an empty one), also where the helper called it a pass,
@@ -129,7 +129,7 @@
 # once to restate it, the peer replied, and that reply (`restateFile`) is read
 # by the same rule, for the verdict and nothing else. `review_file` is still
 # the review, and the helper's reason, relayed as for any other verdict, says
-# the verdict was restated; a restated verdict that no readable reply decides
+# the verdict was restated; a restated pass that no readable reply decides
 # is forfeited with reason `helper result reported a restated verdict that no
 # readable restateFile carries`.
 # What the helper called issues stays issues, with its review, unless the
