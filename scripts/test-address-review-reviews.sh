@@ -189,6 +189,23 @@ is "2: an entry heading in another shape is unparsed" "$(rv 203 .suppressed)" '{
 is "2: a block quoted inside a code fence is not one" "$(rv 204 .suppressed)" "null"
 is "2: a block declaring none is parsed and empty" "$(rv 205 .suppressed)" '{"declared":0,"parsed":true,"entries":[]}'
 
+# The limit the helper's header records: pinned as it stands, so that a change
+# to it shows.
+fresh
+page reviews.1.json \
+	"$(review 206 'copilot-pull-request-reviewer[bot]' Bot COMMENTED "$A" "$(printf '<details>\n<summary>Suppressed comments (2)</summary>\n\n**README.md:39**\n* The first.\n**src/a.sh:7**\n* Before the rule.\n\n---\n\nAfter the rule.\n</details>\n')")" \
+	"$(review 207 'copilot-pull-request-reviewer[bot]' Bot COMMENTED "$A" "$(printf '<details>\n<summary>Suppressed comments (1)</summary>\n\n**src/a.sh:7**\n* Before the bullet.\n- **Note:** after it.\n</details>\n')")" \
+	"$(review 208 'copilot-pull-request-reviewer[bot]' Bot COMMENTED "$A" "$(printf '<details>\n<summary>Suppressed comments (2)</summary>\n\n**README.md:39**\n* Before the rule.\n\n---\n\n**src/a.sh:7**\n* The second.\n</details>\n')")" \
+	"$(review 209 'copilot-pull-request-reviewer[bot]' Bot COMMENTED "$A" "$(printf '<details>\n<summary>Suppressed comments (1)</summary>\n\n**src/a.sh:7**\n* Before the heading.\n### Suggested fix\nAfter it.\n</details>\n')")"
+call "${ARGS[@]}"
+is "2: a rule inside the last entry's text cuts that text short, and the block still reads as parsed" \
+	"$(rv 206 '.suppressed | [.declared, .parsed, .entries[1].file, .entries[1].line, .entries[1].text]')" '[2,true,"src/a.sh",7,"* Before the rule."]'
+is "2: ...the entry before it whole" "$(rv 206 '.suppressed.entries[0].text')" '"* The first."'
+has "2: ...and the review's body still holding what was cut" "$(rv 206 .body)" 'After the rule.'
+is "2: so does a labelled bullet there" "$(rv 207 '.suppressed | [.parsed, .entries[0].text]')" '[true,"* Before the bullet."]'
+is "2: and a heading there" "$(rv 209 '.suppressed | [.parsed, .entries[0].text]')" '[true,"* Before the heading."]'
+is "2: the same rule in an earlier entry loses the entries after it, which is unparsed" "$(rv 208 .suppressed)" '{"declared":2,"parsed":false,"entries":[]}'
+
 # --- 3. scope -----------------------------------------------------------------
 foreign() { # <label> <outcome>
 	is "3: $1 stops as $2" "$(val outcome)" "$2"
