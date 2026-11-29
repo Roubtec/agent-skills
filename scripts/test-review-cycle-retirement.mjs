@@ -2791,11 +2791,20 @@ const PEER_LAUNCH_CHECKS = 18;
     return readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).flatMap((skill) => readdirSync(join(root, skill)).filter((f) => f.endsWith(".md")).map((f) => ({ tree, skill, text: readFileSync(join(root, skill, f), "utf8") })));
   });
   const backgrounded = skillFiles.flatMap(({ tree, skill, text }) => text.split("\n").filter((line) => /background/i.test(line) && /\bpeer\b/i.test(line) && !/do not background, poll, retry, or externally signal the call/.test(line)).map((line) => `${tree}/${skill}: ${line.slice(0, 80)}`));
+  // The peer step owns the one retry there is, inside the script's single call,
+  // so a line that pairs the two anywhere else is a second, contradicting rule.
+  const retried = skillFiles.flatMap(({ tree, skill, text }) =>
+    [codexStep, pluginsStep]
+      .reduce((rest, step) => rest.split(step).join(""), text)
+      .split("\n")
+      .filter((line) => /\bretr(?:y|ies|ied|ying)\b/i.test(line) && /\bpeer\b/i.test(line))
+      .map((line) => `${tree}/${skill}: ${line.slice(0, 80)}`),
+  );
   const unsent = ["codex", "plugins"].flatMap((tree) => CONSUMERS.filter((skill) => !/Read (?:the `review-cycle` skill's )?\*The peer step\*(?: there)? before the (?:batch's )?first peer launch: every rule it states binds/.test(readFileSync(join(here, "..", tree, "dev-skills", "skills", skill, "SKILL.md"), "utf8"))).map((skill) => `${tree}/${skill}`));
   check(
-    "no skill in either mirror backgrounds a peer, and each consumer sends its reader to the peer step before the first launch",
-    skillFiles.length > 20 && backgrounded.length === 0 && unsent.length === 0,
-    JSON.stringify({ backgrounded, unsent }),
+    "no skill in either mirror backgrounds or retries a peer outside the peer step, and each consumer sends its reader to the peer step before the first launch",
+    skillFiles.length > 20 && backgrounded.length === 0 && retried.length === 0 && unsent.length === 0,
+    JSON.stringify({ backgrounded, retried, unsent }),
   );
   const briefs = ["codex", "plugins"].map((tree) => readFileSync(join(skillDir(tree), "peer-brief.md"), "utf8"));
   check(
