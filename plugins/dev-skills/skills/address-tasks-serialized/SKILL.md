@@ -175,6 +175,8 @@ For each task file in the input set:
 
 1. **Record the PR base branch** for this task (see precedence rules above).
 2. **Create a dedicated implementation branch** for the task.
+   Name the branch `task/<number>-<short-name>` wherever the task has a number, the number written as the task file writes it (`task/042-retry-backoff` for `042-retry-backoff.md`), so anyone browsing the repository's branches sees which task each one implements.
+   This is a convention rather than a rule: a branch name the user or the repository's own convention asks for wins, and a task without a number takes a plain descriptive name.
 3. **Read the task file** enough to construct a good implementer prompt.
    Identify the acceptance criteria so you can later evaluate the reviewer's report.
 4. **Spawn the implementer agent** with a well-structured prompt (see Implementer Agent section).
