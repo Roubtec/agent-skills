@@ -282,7 +282,7 @@ function check(name, cond, detail) {
 // one too many and is not a way to audit it. Bump it deliberately when adding
 // or removing a check — a scenario that silently stops running is invisible to
 // a suite that only gates on failures.
-const EXPECTED_CHECKS = 304;
+const EXPECTED_CHECKS = 313;
 
 const src = readFileSync(join(workflows, SOURCE), "utf8");
 // The runtime requires `export const meta` as the first statement, which is
@@ -6040,8 +6040,8 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "an evidenced flake-rerun on the failing lane publishes, and the publish brief re-runs it once per run id only on a no-op push, with the repository taken from the run URL",
     flake.status === "fixed-published" &&
-      /gh run rerun <run-id> --repo <owner>\/<repo> --failed/.test(flakePublish) &&
-      /ONCE PER RUN ID/.test(flakePublish) &&
+      /run `address-review-ci rerun --url <details-url>` ONCE PER RUN ID/.test(flakePublish) &&
+      /never a raw `gh run rerun` in its place/.test(flakePublish) &&
       /ONLY where the push was a no-op/.test(flakePublish) &&
       /the repository from the URL, never the checkout's default/.test(flakePublish) &&
       /the publishability check admits the kind on no other lane/.test(flakePublish),
@@ -6057,7 +6057,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "a flake-rerun on a lane the rollup carried twice publishes, and the publish brief re-runs every distinct run id the lane's url and instances name — a re-run of url's alone would leave the other instance red",
     repeated.status === "fixed-published" &&
-      /and from EVERY URL in its `instances` where it carries them/.test(repeatedPublish) &&
+      /and EVERY URL in its `instances` where it carries them/.test(repeatedPublish) &&
       /a re-run of `url`'s alone leaves the others red/.test(repeatedPublish) &&
       /ONCE PER RUN ID, every distinct id the lane names/.test(repeatedPublish),
     `${repeated.status}: ${repeatedPublish.slice(0, 200)}`,
@@ -6326,7 +6326,8 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
     ["the replayed-lane rule", "A recorded CI lane is re-gathered in the same spirit", [/no lane of the current head's rollup carries the recorded identity at all/, /no state of the rollup drops a recorded lane/]],
     ["the replayed misfired finding's text check", "A misfired finding is reintroduced by its recorded ordinal", [/checked against the finding's text the record carries for it, decoded from the JSON string literal its `finding:` line holds/, /fewer than M findings, or the text at N differs from the recorded text beyond whitespace/]],
     ["the record entry's finding slot", "**Every entry carries the same field set whatever its disposition**", [/on its own `finding:` line, that finding's text verbatim as step 3 took it — as a one-line JSON string literal, its newlines and quotes escaped/]],
-    ["step 7's per-run-id re-run account", "3. **Re-read unresolved threads after the push.**", [/report which run ids' `gh run rerun` was accepted, per id rather than per lane/, /the next turn orders only the rest rather than meeting an accepted run already re-running/]],
+    ["step 7's per-run-id re-run account", "3. **Re-read unresolved threads after the push.**", [/ask with `ci\.sh rerun --url <details-url>`, once per run, and report its answer per run id rather than per lane/, /the next turn orders only the rest rather than meeting an accepted run already re-running/]],
+    ["step 7's routing of every re-run answer", "3. **Re-read unresolved threads after the push.**", [/`accepted` is a re-run under way/, /`in-progress` is a re-run still owed, not a failure: .* carry on with the replies and the Summary, and leave the disposition record naming that run id as owed/, /`superseded` leaves nothing to re-run on this head/, /`rejected`, or a call that failed, means the publication has not completed — stop before the replies/]],
   ];
   const missing = [];
   for (const mirror of ["plugins/dev-skills/skills", "codex/dev-skills/skills"]) {
@@ -6392,8 +6393,8 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   check(
     "the publish brief makes each ordered re-run part of the success contract — `rerun` reported on the lane's entry, a rejected request an abort before the replies — and the schema carries the field",
     /set `rerun` to true ONLY if that list covers EVERY distinct run id the lane names/.test(flakeBrief) &&
-      /set `published: false` and `aborted: "flake re-run failed: <lane, run id, what gh returned>"` and STOP here, before step 4/.test(flakeBrief) &&
-      /On a push that ADVANCED the branch nothing is ordered here and both fields are left out/.test(flakeBrief) &&
+      /set `published: false` and `aborted: "flake re-run failed: <lane, run id, what the helper returned>"` and STOP here, before step 4/.test(flakeBrief) &&
+      /On a push that ADVANCED the branch nothing is ordered here and all four fields \(`rerun`, `rerunAccepted`, `rerunInProgress`, `rerunSuperseded`\) are left out/.test(flakeBrief) &&
       /rerun: \{ type: "boolean", description: "On a `ci-failure` entry whose disposition is `flake-rerun`, after a NO-OP push/.test(src),
     flakeBrief.slice(0, 200),
   );
@@ -6451,11 +6452,11 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   // not report the re-run accepted is refused, and the record's standing line
   // says the re-run is still owed; with `rerun: true` it publishes; and on a
   // push that advanced the branch nothing is owed (the default stub above).
-  const account = (rerun, rerunAccepted) => ({
+  const account = (rerun, rerunAccepted, more = {}) => ({
     published: true, pushed: true, pushedNewCommits: false, summaryCommentUrl: "https://example.invalid/pr/42#issuecomment-5",
     threadOutcomes: [
       { threadId: "T1", ref: "src/app.ts:12 a-reviewer", outcome: "replied and resolved", replied: true, resolved: true },
-      { lane: ITEM_LANE.lane, ref: ITEM_LANE.lane, outcome: "re-run ordered", replied: false, resolved: false, ...(rerun === undefined ? {} : { rerun }), ...(rerunAccepted ? { rerunAccepted } : {}) },
+      { lane: ITEM_LANE.lane, ref: ITEM_LANE.lane, outcome: "re-run ordered", replied: false, resolved: false, ...(rerun === undefined ? {} : { rerun }), ...(rerunAccepted ? { rerunAccepted } : {}), ...more },
       { lane: ITEM_LANE_ABSENT.lane, ref: ITEM_LANE_ABSENT.lane, outcome: "summary only", replied: false, resolved: false },
     ],
   });
@@ -6499,6 +6500,113 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
       bareTrue.status === "fixed-publish-failed" && /report no `gh run rerun` accepted for every run id/.test(bareTrue.result.note || "") &&
       /thread=tests \/ node {2}tests \/ node — its flake re-run is STILL OWED: the push was a no-op/.test(bareTrue.seen.recordPrompts[0] || ""),
     `${uncoveredRerun.status}: ${(uncoveredRerun.result.note || "").slice(0, 200)} | ${uncoveredRecord.split("\n").filter((l) => /thread=tests/.test(l)).join(" | ").slice(0, 300)} | bare: ${bareTrue.status}`,
+  );
+  // The two answers that ask GitHub nothing and refuse nothing. A run still in
+  // progress leaves its re-run OWED: the publication goes through, and the
+  // record — not a spend — carries the owed id to the next turn.
+  const awaitedRerun = await run(gathered(packet), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, undefined, { rerunInProgress: ["777"] }) });
+  const awaitedRecord = awaitedRerun.seen.recordPrompts[0] || "";
+  check(
+    "a completion claim over a flake re-run GitHub could not take yet — its run still in progress — is accepted, and the re-run is recorded as owed: a part-way record naming the run id to ask again of, the posted reply marked as posted, and no prior record spent",
+    awaitedRerun.status === "fixed-published" &&
+      /thread=tests \/ node {2}tests \/ node — its flake re-run is STILL OWED on run id\(s\) 777, and was NOT refused: the run was still in progress.* ask again once it completes/.test(awaitedRecord) &&
+      /thread=T1 {2}src\/app\.ts:12 a-reviewer — reply ALREADY POSTED — do not post it again; thread ALREADY RESOLVED/.test(awaitedRecord) &&
+      /--state part --push noop /.test(awaitedRecord) &&
+      /--outstanding '1 of 1 flake re-run\(s\) owed once a run still in progress completes'/.test(awaitedRecord) &&
+      /went through with a flake re-run STILL OWED/.test(awaitedRecord) &&
+      awaitedRerun.seen.spendPrompts.length === 0 &&
+      /1 flake re-run\(s\) are still OWED: the run was still in progress/.test(awaitedRerun.result.note || ""),
+    `${awaitedRerun.status}: ${(awaitedRerun.result.note || "").slice(0, 200)} | ${awaitedRecord.split("\n").filter((l) => /thread=|--state/.test(l)).join(" | ").slice(0, 700)}`,
+  );
+  const awaitedBesideAccepted = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, ["777"], { rerunInProgress: ["779", "999"] }) });
+  const awaitedBesideRecord = awaitedBesideAccepted.seen.recordPrompts[0] || "";
+  check(
+    "a repeated lane with one run accepted and the other still in progress publishes too, its record naming only the in-progress id as owed beside the accepted one as already ordered, and ignoring an id the lane never named",
+    awaitedBesideAccepted.status === "fixed-published" &&
+      /its flake re-run is STILL OWED on run id\(s\) 779, and was NOT refused.* Run id\(s\) 777 are ALREADY ORDERED and accepted, so the next turn orders only the rest/.test(awaitedBesideRecord) &&
+      !/999/.test(awaitedBesideRecord.split("\n").filter((l) => /thread=tests/.test(l)).join("")),
+    `${awaitedBesideAccepted.status}: ${awaitedBesideRecord.split("\n").filter((l) => /thread=tests/.test(l)).join(" | ").slice(0, 500)}`,
+  );
+  const awaitedBesideRefused = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, undefined, { rerunInProgress: ["777"] }) });
+  check(
+    "a run still in progress excuses only itself: the same claim over a repeated lane whose other run id is accounted for by no answer is refused as contradicted, exactly as before",
+    awaitedBesideRefused.status === "fixed-publish-failed" &&
+      /1 of 1 flake-rerun lane\(s\) it owes a re-run after its no-op push report no `gh run rerun` accepted for every run id the lane names/.test(awaitedBesideRefused.result.note || "") &&
+      /its flake re-run is STILL OWED/.test(awaitedBesideRefused.seen.recordPrompts[0] || ""),
+    `${awaitedBesideRefused.status}: ${(awaitedBesideRefused.result.note || "").slice(0, 300)}`,
+  );
+  // A refused lane's record still classifies each run id on its own.
+  const laneLine = (r) => (r.seen.recordPrompts[0] || "").split("\n").filter((l) => /thread=tests/.test(l)).join(" | ");
+  const awaitedLine = laneLine(awaitedBesideRefused);
+  check(
+    "the record of a refused lane keeps an in-progress run id apart from the unanswered one: the first owed and to be asked again once its run completes, the second owed with no answer",
+    /STILL OWED, each run id standing on its own: run id\(s\) 779 are owed with no answer accounting for them/.test(awaitedLine) &&
+      /Run id\(s\) 777 are owed and were NOT refused: the run was still in progress.* ask again once it completes/.test(awaitedLine),
+    awaitedLine.slice(0, 600),
+  );
+  const supersededBesideRefused = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, undefined, { rerunSuperseded: ["779"] }) });
+  const supersededLine = laneLine(supersededBesideRefused);
+  check(
+    "a superseded run excuses only itself too, and the refused lane's record does not report it as owed: the unanswered id alone is owed, the superseded one owed nothing",
+    supersededBesideRefused.status === "fixed-publish-failed" &&
+      /STILL OWED, each run id standing on its own: run id\(s\) 777 are owed with no answer accounting for them/.test(supersededLine) &&
+      /Run id\(s\) 779 are owed NOTHING: they ran on a commit the branch has since moved past/.test(supersededLine),
+    `${supersededBesideRefused.status}: ${supersededLine.slice(0, 600)}`,
+  );
+  // The stop the brief actually orders: a failed request aborts BEFORE the
+  // replies, so nothing of the map is on the PR. That record keeps no standing
+  // lines, and the brief says so and says the next turn's own request answers.
+  const abortedBeforeReplies = await run(gathered(repeatedPacket), {
+    args: "push no-rebase",
+    cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)],
+    publish: {
+      published: false,
+      aborted: "flake re-run failed: tests / node, run 779, gh: HTTP 403 this workflow run cannot be retried",
+      pushed: true,
+      pushedNewCommits: false,
+      summaryCommentUrl: "",
+      threadOutcomes: [
+        { threadId: "T1", ref: "src/app.ts:12 a-reviewer", outcome: "not reached", replied: false, resolved: false },
+        { lane: ITEM_LANE.lane, ref: ITEM_LANE.lane, outcome: "777 still in progress, 779 rejected", replied: false, resolved: false, rerun: false, rerunInProgress: ["777"] },
+        { lane: ITEM_LANE_ABSENT.lane, ref: ITEM_LANE_ABSENT.lane, outcome: "not reached", replied: false, resolved: false },
+      ],
+    },
+  });
+  const abortedRecord = abortedBeforeReplies.seen.recordPrompts[0] || "";
+  check(
+    "a publication a failed re-run aborts before the replies, an in-progress run id beside the failed one, leaves the nothing-on-the-PR record with no standing line for any entry — and the publish brief bounds its claim to match, naming the next turn's own request as what answers for each id again",
+    abortedBeforeReplies.status === "fixed-publish-failed" &&
+      abortedBeforeReplies.seen.recordPrompts.length === 1 &&
+      /--state not-published --push noop /.test(abortedRecord) &&
+      !/WHERE IT STANDS/.test(abortedRecord) &&
+      !/STILL OWED/.test(abortedRecord) &&
+      /a stop that left nothing there keeps none of it\. Nothing is owed for that: the next turn asks again about every id it is not told is ALREADY ORDERED, and the helper's own answer says afresh which run is still in progress and which is superseded/.test(flakeBrief) &&
+      !/the record then says of each id where it stands/.test(flakeBrief),
+    `${abortedBeforeReplies.status}: ${abortedRecord.split("\n").filter((l) => /thread=tests|--state|WHERE IT STANDS/.test(l)).join(" | ").slice(0, 500)}`,
+  );
+  const acceptedBesideSuperseded = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, ["777"], { rerunSuperseded: ["779"] }) });
+  check(
+    "a repeated lane with one run accepted and the other superseded owes nothing: published in full, no record left",
+    acceptedBesideSuperseded.status === "fixed-published" && acceptedBesideSuperseded.seen.recordPrompts.length === 0 && !/still OWED/.test(acceptedBesideSuperseded.result.note || ""),
+    `${acceptedBesideSuperseded.status}: ${acceptedBesideSuperseded.seen.recordPrompts.length} record brief(s) | ${(acceptedBesideSuperseded.result.note || "").slice(0, 200)}`,
+  );
+  // A superseded run re-runs nothing and owes nothing: the publication is
+  // complete in full, so no record is left to carry anything forward.
+  const supersededRerun = await run(gathered(packet), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(false, undefined, { rerunSuperseded: ["777"] }) });
+  check(
+    "a completion claim over a flake re-run whose run was superseded — the branch moved past its commit — is accepted with nothing owed: published in full, no record left",
+    supersededRerun.status === "fixed-published" && supersededRerun.seen.recordPrompts.length === 0 && !/still OWED/.test(supersededRerun.result.note || ""),
+    `${supersededRerun.status}: ${supersededRerun.seen.recordPrompts.length} record brief(s) | ${(supersededRerun.result.note || "").slice(0, 200)}`,
+  );
+  check(
+    "the publish brief routes every answer of the re-run helper — accepted, in-progress as owed and not a stop, superseded as nothing to re-run, anything else a failure — and the schema carries an in-progress id and a superseded one apart from an accepted one",
+    /`outcome=in-progress` \(exit 3\) → the run has not completed.* the re-run is still OWED on that id, which is NOT a failure/.test(flakeBrief) &&
+      /`outcome=superseded` \(exit 3\) → the branch has moved past the run's commit.* nothing to re-run on this head/.test(flakeBrief) &&
+      /`outcome=rejected`, `outcome=no-run`, any other exit, or no `outcome=` line → that request FAILED/.test(flakeBrief) &&
+      /An id in `rerunInProgress` or `rerunSuperseded` does NOT stop this publication/.test(flakeBrief) &&
+      /rerunInProgress: \{ type: "array", items: \{ type: "string" \}/.test(src) &&
+      /rerunSuperseded: \{ type: "array", items: \{ type: "string" \}/.test(src),
+    flakeBrief.slice(flakeBrief.indexOf("Read each answer's first line"), flakeBrief.indexOf("Read each answer's first line") + 300),
   );
   const coveredRerun = await run(gathered(repeatedPacket), { args: "push no-rebase", cycles: [withReport(CYCLE_PASS.workReport[0], FLAKE_ENTRY, ABSENT_ENTRY)], publish: account(true, [" 777 ", "779"]) });
   check(

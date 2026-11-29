@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hermetic test for the address-review CI helper
-# (plugins/dev-skills/skills/address-review/ci.sh).
+# (plugins/dev-skills/skills/address-review/ci.sh) and its `bin/` shim.
 #
 # Nothing here reaches the network: `gh` is a fake that answers the rollup
 # query from canned GraphQL responses, run through the real `jq` with the
@@ -452,6 +452,16 @@ done
 OUT="$(bash "$SHIPPED" --help 2>&1)"
 has "4: the helper prints its contract" "$OUT" "ci.sh rerun"
 lacks "4: ...and none of its code" "$OUT" "set -u"
+SHIM="$SCRIPT_DIR/../plugins/dev-skills/bin/address-review-ci"
+is "4: the bin/ shim is committed executable" "$(git -c safe.directory='*' -C "$SCRIPT_DIR/.." ls-files -s -- plugins/dev-skills/bin/address-review-ci | cut -d' ' -f1)" 100755
+fresh
+run in_progress
+OUT="$(PATH="$(dirname "$SHIM"):$PATH" address-review-ci rerun --url "$RUN" 2>/dev/null)"
+is "4: the shim runs the bundled helper by name, passing its exit status through" "$?" 3
+is "4: ...and its answer" "$(val outcome)" in-progress
+cp "$SHIM" "$WORKDIR/address-review-ci"
+OUT="$(bash "$WORKDIR/address-review-ci" rerun --url "$RUN" 2>&1)"
+is "4: a shim copied away from the plugin fails as 'not found' does" "$?" 127
 
 if [ "$fails" -gt 0 ]; then
 	printf 'address-review ci helper test: %d/%d checks FAILED.\n' "$fails" "$checks" >&2

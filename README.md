@@ -103,6 +103,7 @@ A workflow agent holds a brief rather than a skill folder, so where a workflow n
 - `address-review-ping`
 - `address-review-reviews`
 - `address-review-publish`
+- `address-review-ci`
 - `address-tasks-overlap`
 - `address-tasks-bootstrap`
 - `write-tasks-task-numbers`
