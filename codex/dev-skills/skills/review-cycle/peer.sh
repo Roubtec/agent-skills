@@ -128,10 +128,10 @@
 # unless the helper reports that verdict restated (`verdictRestated`): asked
 # once to restate it, the peer replied, and that reply (`restateFile`) is read
 # by the same rule, for the verdict and nothing else. `review_file` is still
-# the review, and `reason` the helper's, which says the verdict was restated; a
-# restated verdict no line of a readable reply decides is forfeited with reason
-# `helper result reported a restated verdict that no readable restateFile
-# carries`.
+# the review, and the helper's reason, relayed as for any other verdict, says
+# the verdict was restated; a restated verdict that no readable reply decides
+# is forfeited with reason `helper result reported a restated verdict that no
+# readable restateFile carries`.
 # What the helper called issues stays issues, with its review, unless the
 # review file is empty. A passed review whose evidence proof is missing or
 # wrong becomes forfeited with reason `diff evidence unreadable or proof
