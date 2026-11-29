@@ -68,7 +68,10 @@
  * `review-cycle` skill's "The delegated rebase step" (`rebasePrompt` renders it
  * once for both). Both pin the base to a COMMIT and rebase onto that, which is
  * what makes running two of them safe: nothing to replay is the common outcome.
- * `no-rebase` suppresses both.
+ * Each point starts from the facts `review-cycle-rebase-facts before` reads over
+ * that pinned commit, through a read-only deputy (`rebaseFactsPrompt`): a point
+ * it proves a no-op spawns no rebaser, and the facts of any other point are
+ * handed to the rebaser it does spawn. `no-rebase` suppresses both points.
  *
  * The pinned OID — the base each rebase actually landed on — replaces the ref
  * NAME as this run's review base, because every range delegated afterwards is
@@ -82,7 +85,10 @@
  * as a re-verification (not a re-triage) and its verdict is the one publication
  * rests on — inside what is left of the cycle's 12-round total, since that cap is
  * a total an invoker may lower and never raise, and this run's `rounds` is its
- * own total across both cycles.
+ * own total across both cycles. The exception is a replay this run's own
+ * `after` reading answers `outcome=carry` for: the verdict that passed is
+ * carried to the replayed tip with no second cycle and no post-rebase
+ * validation, and the result and the summary comment name both tips.
  *
  * Why a workflow rather than a skill
  * ----------------------------------
@@ -277,12 +283,14 @@ const REBASE_SCHEMA = {
     halted: { type: "boolean", description: "True when the step stopped for a decision beyond its competence — a conflict met mid-rebase, where the rebase was ABORTED, or a merge carrying its own content found in the range before any replay, where no rebase was started and there was nothing to abort. Either way the tree is left clean and idle and `question` carries what the maintainer has to decide. Not a failure of the run's mechanics — a decision it cannot make." },
     question: { type: "string", description: "REQUIRED when halted: the offending commit (the conflicting one, or the content-bearing merge), the files at issue, and what the judgment turns on. It is reported as this run's open question, so write it for the maintainer rather than as a log line." },
     effectiveBase: { type: "string", description: "The full OID actually rebased onto, as `git rev-parse --verify <target>^{commit}` printed it — a commit, never a ref name and never an abbreviation. REQUIRED whenever ok is true; the caller rejects anything that is not a full hex OID (40 characters, or 64 in a SHA-256 repository) and stops the run, because every delegation range afterwards is taken against this value." },
-    noop: { type: "boolean", description: "True when the rebase replayed nothing and the tip is unchanged (the pinned base was already an ancestor of HEAD, with no pure-join merge left in range for the replay to flatten) — the common and cheap outcome, and what makes two rebase points safe. It is the one value that switches checks off (no validation here, no re-verification of the rebased tree at the pre-push point), so the caller adopts it only where `before` and `after` are both reported and equal, and stops the run otherwise." },
+    noop: { type: "boolean", description: "True when the rebase replayed nothing and the tip is unchanged (the pinned base was already an ancestor of HEAD, with no pure-join merge left in range for the replay to flatten) — the common and cheap outcome, and what makes two rebase points safe; a point whose facts proved it one spawns no rebase step at all. It is the one value that switches checks off (no validation here, no re-verification of the rebased tree at the pre-push point), so the caller adopts it only where `before` and `after` are both reported and equal, and stops the run otherwise." },
     before: { type: "string", description: "Tip SHA before the rebase — the pre-rebase tip step 3 saved. REQUIRED whenever ok is true: the caller checks the recovery ref against it, and where noop is true it and `after` are also the evidence the no-op is accepted on." },
     after: { type: "string", description: "Tip SHA after it. REQUIRED whenever noop is true, and equal to `before` there; a no-op naming a moved tip, or naming none, is treated as an unevidenced claim and stops the run." },
     recoveryRef: { type: "string", description: "The recovery ref saved before the first replay, written in full: exactly `refs/pre-rebase/<the branch you rebased>/<the UTC timestamp>`, nothing truncated. REQUIRED whenever ok is true — step 3 saves it unconditionally and is told not to skip it. The caller checks the whole name against the branch it dispatched and the timestamp shape the brief stamps, because a truncated or mistyped value names no backup of this replay while still starting with the right characters." },
     recoveryTip: { type: "string", description: "The OID `recoveryRef` resolves to, read back with `git rev-parse --verify` AFTER the `update-ref`. REQUIRED whenever ok is true, and equal to `before`. A name is a way back only where it is seen resolving to the tip the rebase started from: a ref that was never created, or one left over from another branch's replay, is a report the caller refuses rather than a recovery point." },
-    validationPassed: { type: "boolean", description: "Whether the post-rebase build/tests passed. Report `true` for a no-op rebase, which runs none. A rebase that replayed anything must report `true` here to go on: the caller requires that value positively, so `false` and an absent field stop the run alike, before any review verdict or push rests on the replay." },
+    validationPassed: { type: "boolean", description: "Whether the post-rebase build/tests passed. Report `true` for a no-op rebase, which runs none, and `false` for a carried validation, which runs none either. A rebase that replayed anything must report `true` here to go on unless its validation was carried: the caller requires that value positively, so `false` and an absent field stop the run alike, before any review verdict or push rests on the replay — except where the caller's OWN reading of the brief's `after` command answers `outcome=carry`." },
+    validationCarried: { type: "boolean", description: "True ONLY where the brief said this point's validation may be carried AND the `review-cycle-rebase-facts after` command it spells out answered `outcome=carry`, so you ran no build or test. The caller adopts a replay without validation only on its own reading of that same answer, never on this flag." },
+    carryAnswer: { type: "string", description: "That `after` command's stdout, verbatim, wherever you ran it — in place of a validation outcome on a carry." },
     detail: { type: "string", description: "One line: the target, what was replayed, skipped or resolved, and what validation ran." },
   },
   required: ["ok", "halted", "noop", "detail"],
@@ -550,6 +558,132 @@ Last, AFTER all gathering, read \`git rev-parse HEAD\` in the working location o
 Edit NO project files here; this is gather-only. The working-location setup and the one authorized fast-forward are the whole of the state this step is allowed to change.`;
 }
 
+// BEGIN SHARED SECTION: rebase-facts-reader
+// Byte-identical in wf-address-review.js and wf-address-tasks.js, which
+// `test-address-review-reconcile.mjs` asserts, and runs the helper's real
+// output through: a reader that drifted between the two would let one workflow
+// skip a point or carry a verdict on an answer the other refuses.
+//
+// Both workflows start a rebase point from the `review-cycle` skill's
+// `rebase-facts.sh`, reached by an agent as `review-cycle-rebase-facts`, and act
+// on its answers as that skill's `delegating-a-rebase.md` says: a point proved a
+// no-op spawns no rebaser, and a replay proved patch-identical over a base that
+// changed none of the branch's files carries the verdict it already had. A
+// workflow runs no git, so each answer arrives as an agent's VERBATIM relay of
+// the helper's stdout and is parsed here, never taken from a restated field —
+// the way `parseOverlapOutput` reads `overlap.sh`. Two of the answers switch
+// checks OFF, so the reader is strict: output short of the whole,
+// self-consistent answer the helper prints, or beside an exit status the helper
+// never gives that outcome, is `ok: false`, and `ok: false` decides nothing —
+// the point is delegated and the replay verified, exactly as without it.
+const REBASE_FACTS_SCHEMA = {
+  type: "object",
+  properties: {
+    ran: { type: "boolean", description: "true when `review-cycle-rebase-facts` was found and executed, whatever it exited with; false when the shell could not find it, it could not be started, or a step before it failed." },
+    exitStatus: { type: "integer", description: "The command's exit status, exactly as the shell reported it. 0 and 3 are both answers; -1 where `ran` is false." },
+    stdout: { type: "string", description: "Everything the command printed on stdout, VERBATIM: every line, in order, unedited and unsummarized. Empty where it printed nothing." },
+    stderr: { type: "string", description: "Everything the command printed on stderr, verbatim, whenever the exit status was anything but 0 or 3; may be empty otherwise." },
+    reachesBeyond: { type: "boolean", description: "Only where the brief asks for the judgement: true where ANY file an `onto-path=` line names is a change that reaches beyond its own file (build or lint configuration, a dependency manifest or lockfile, a generated contract, CI or test configuration, tooling another file loads), false only where you read every one and none does. Leave it out where the brief does not ask, and where you could not judge." },
+    reachesBeyondWhy: { type: "string", description: "Beside `reachesBeyond`: the files that decided it and why, in a line." },
+    detail: { type: "string" },
+  },
+  required: ["ran", "exitStatus", "stdout"],
+};
+const REBASE_FACTS_OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+// Per command: the outcomes this reader accepts, each with the exit status the
+// helper gives it, and the single-valued keys it may print. `stale-parent`
+// answers a `--parent-tip` neither workflow passes, so it is no answer here.
+const REBASE_FACTS_SHAPE = {
+  before: { outcomes: { noop: 0, replay: 0 }, oids: ["branch", "onto", "fork-point"], counts: ["replay", "merges", "onto-ahead"], keys: ["branch", "onto", "fork-point", "replay", "merges", "onto-ahead", "paths"] },
+  after: { outcomes: { unchanged: 0, carry: 0, verify: 3 }, oids: ["old-base", "old-tip", "new-base", "new-tip"], counts: ["old-commits", "new-commits"], keys: ["old-base", "old-tip", "new-base", "new-tip", "identical", "reason", "differs", "old-commits", "new-commits", "paths"] },
+};
+function parseRebaseFacts(command, stdout, exitStatus) {
+  const bad = (reason) => ({ ok: false, reason });
+  const shape = REBASE_FACTS_SHAPE[command];
+  if (!shape) return bad(`\`${command}\` is not a command this reader knows`);
+  const lines = String(stdout == null ? "" : stdout).split(/\r?\n/).filter((l) => l.trim() !== "");
+  if (!lines.length) return bad("it printed nothing");
+  const outcome = ((lines[0].match(/^outcome=(.*)$/) || [])[1] || "").trim();
+  if (!Object.prototype.hasOwnProperty.call(shape.outcomes, outcome)) return bad(`its first line is ${JSON.stringify(lines[0])}, not an \`outcome=\` this workflow acts on for \`${command}\``);
+  if (exitStatus !== shape.outcomes[outcome]) return bad(`it printed \`outcome=${outcome}\` beside exit status ${JSON.stringify(exitStatus)}, where the helper exits ${shape.outcomes[outcome]} on that answer`);
+  const fields = {};
+  const lists = { merge: [], "onto-path": [], shared: [] };
+  for (const line of lines.slice(1)) {
+    const eq = line.indexOf("=");
+    const key = eq > 0 ? line.slice(0, eq) : "";
+    if (Object.prototype.hasOwnProperty.call(lists, key)) {
+      lists[key].push(line.slice(eq + 1));
+    } else if (shape.keys.includes(key) && !Object.prototype.hasOwnProperty.call(fields, key)) {
+      fields[key] = line.slice(eq + 1).trim();
+    } else {
+      return bad(`the line ${JSON.stringify(line)} is not one this reader knows, or repeats a key`);
+    }
+  }
+  const missing = shape.oids.filter((k) => !REBASE_FACTS_OID.test(fields[k] || ""));
+  if (missing.length) return bad(`it names no full commit OID as ${missing.map((k) => `\`${k}=\``).join(", ")}`);
+  const parsed = { ok: true, command, outcome, fields, lists };
+  if (outcome === "unchanged") return Object.keys(fields).length === shape.oids.length && !lists.merge.length && !lists["onto-path"].length && !lists.shared.length ? parsed : bad("`outcome=unchanged` printed more than its four commits");
+  const uncounted = shape.counts.filter((k) => !/^\d+$/.test(fields[k] || ""));
+  if (uncounted.length) return bad(`it prints no count as ${uncounted.map((k) => `\`${k}=\``).join(", ")}`);
+  if (fields.paths !== "disjoint" && fields.paths !== "shared") return bad(`\`paths=${fields.paths || ""}\` is neither \`disjoint\` nor \`shared\``);
+  if ((fields.paths === "shared") !== (lists.shared.length > 0)) return bad(`\`paths=${fields.paths}\` beside ${lists.shared.length} \`shared=\` line(s)`);
+  if (lists.shared.some((p) => !lists["onto-path"].includes(p))) return bad("a `shared=` file is not among the `onto-path=` files the base changed");
+  if (command === "before") {
+    if (Number(fields.merges) !== lists.merge.length || !lists.merge.every((m) => REBASE_FACTS_OID.test(m.trim()))) return bad(`\`merges=${fields.merges}\` beside ${lists.merge.length} \`merge=\` line(s)`);
+    // The proof a point needs no rebaser: its own commits start AT the target,
+    // with nothing to replay and no merge a replay would flatten.
+    if (outcome === "noop" && (fields["fork-point"] !== fields.onto || fields.replay !== "0" || fields.merges !== "0")) return bad("`outcome=noop` over a fork point that is not `onto=`, or with commits or merges to replay");
+    return parsed;
+  }
+  if (lists.merge.length) return bad("`after` printed a `merge=` line");
+  if (fields.identical !== "yes" && fields.identical !== "no") return bad(`\`identical=${fields.identical || ""}\` is neither \`yes\` nor \`no\``);
+  // Both halves of the carry are the helper's one answer; this only refuses an
+  // output whose own lines contradict the outcome it leads with.
+  if (outcome === "carry" && (fields.identical !== "yes" || fields.paths !== "disjoint" || fields["old-commits"] !== fields["new-commits"])) return bad("`outcome=carry` over lines that are not identical and disjoint");
+  if (outcome === "verify" && fields.identical === "yes" && fields.paths === "disjoint") return bad("`outcome=verify` over lines that are identical and disjoint");
+  return parsed;
+}
+// The judgement beside a `before` answer rides along as the agent reported it:
+// it is the agent's to make and `rebaseCarryable`'s to require.
+function readRebaseFacts(command, reply) {
+  if (!reply || typeof reply !== "object") return { ok: false, reason: "the agent returned nothing usable" };
+  if (reply.ran !== true) return { ok: false, reason: (typeof reply.detail === "string" && reply.detail.trim()) || "the command was not run, and no reason was reported" };
+  const parsed = parseRebaseFacts(command, reply.stdout, reply.exitStatus);
+  if (!parsed.ok) return { ok: false, reason: `its output could not be read — ${parsed.reason}` };
+  return { ...parsed, stdout: String(reply.stdout), reachesBeyond: reply.reachesBeyond, reachesBeyondWhy: typeof reply.reachesBeyondWhy === "string" ? reply.reachesBeyondWhy : "" };
+}
+// Whether a replay COULD carry, read ahead of the spawn: only that decides
+// whether the rebaser is told its validation may be carried, and whether an
+// `after` reading is taken at all. A replay over a shared file or through a
+// merge can never answer `carry`, and an agent's judgement of the files under
+// the branch is required positively — the script never carries on the helper's
+// answer alone where no agent read them.
+function rebaseCarryable(facts) {
+  if (!facts || !facts.ok || facts.outcome !== "replay") return { carryable: false, reason: facts && !facts.ok ? `no usable \`before\` answer (${facts.reason})` : "the point's facts were not a replay" };
+  if (facts.fields.paths !== "disjoint") return { carryable: false, reason: "the base changed files the branch touches (`paths=shared`)" };
+  if (facts.fields.merges !== "0") return { carryable: false, reason: "a merge is in range, which a replay flattens" };
+  if (facts.reachesBeyond !== false) return { carryable: false, reason: facts.reachesBeyond === true ? `the facts agent judged a change under the branch to reach beyond its own file: ${facts.reachesBeyondWhy || "(no reason given)"}` : "no agent reported judging the files the base changed" };
+  return { carryable: true, reason: "" };
+}
+// The carry itself: the caller's OWN `after` answer is `outcome=carry`, about
+// the very replay `before` described — its old base, old tip and new base being
+// that answer's fork point, branch and onto — over the same files underneath it
+// that were judged ahead of the spawn. Anything else re-verifies.
+function rebaseCarry(facts, after) {
+  const able = rebaseCarryable(facts);
+  if (!able.carryable) return { carried: false, reason: able.reason };
+  if (!after || !after.ok) return { carried: false, reason: `no usable \`after\` answer (${after ? after.reason : "none was read"})` };
+  if (after.outcome !== "carry") return { carried: false, reason: `\`after\` answered \`outcome=${after.outcome}\``, answer: after.stdout };
+  const b = facts.fields;
+  const a = after.fields;
+  if (a["old-base"] !== b["fork-point"] || a["old-tip"] !== b.branch || a["new-base"] !== b.onto) return { carried: false, reason: "the `after` answer is about another replay than the one `before` described", answer: after.stdout };
+  const judged = facts.lists["onto-path"];
+  const read = after.lists["onto-path"];
+  if (judged.length !== read.length || read.some((p) => !judged.includes(p))) return { carried: false, reason: "the files `after` says changed underneath the branch are not the ones judged before the spawn", answer: after.stdout };
+  return { carried: true, renderedOn: a["old-tip"], carriedTo: a["new-tip"], answer: after.stdout };
+}
+// END SHARED SECTION: rebase-facts-reader
+
 // ONE rebase point, delegated. This is the workflow layer's single rendering of
 // the `review-cycle` skill's "The delegated rebase step" — the same
 // relationship DESTROY_BOUNDARY has to that skill's destroy-boundary section:
@@ -580,8 +714,11 @@ Edit NO project files here; this is gather-only. The working-location setup and 
 // validation wording differ between them, because the mechanics must not. The
 // other axis is `explicitTarget`, which varies one step and for a reason that
 // is not the point's: WHOSE ref the target is decides where it is resolved.
-function rebasePrompt(point, packet, target, explicitTarget) {
-  const prePush = point === "pre-push";
+// The pin and the working location are their own builders because the facts
+// reading ahead of the spawn (`rebaseFactsPrompt`) pins exactly as this brief
+// would, and the rebaser is then handed that commit with the facts read over
+// it; where no usable facts came back, this brief pins for itself as before.
+function rebasePinStep(packet, target, explicitTarget) {
   // WHERE the target ref is resolved depends on WHOSE ref it is, and the caller
   // is the only one that knows: the default target is the PR's `baseRefName`,
   // which lives in the PR's own repository, while an explicit
@@ -590,25 +727,52 @@ function rebasePrompt(point, packet, target, explicitTarget) {
   // base repository regresses that token exactly as `git fetch <repository>
   // <refspec>` reads it: an unrelated same-named branch upstream, or nothing at
   // all, which stops a run whose target was on disk the whole time.
-  const pin = explicitTarget
+  return explicitTarget
     ? `The target is \`${target}\`, named outright by this run's request rather than taken from the PR. Resolve it WHERE IT WAS NAMED — here, in this working location — with \`git rev-parse --verify ${shq(`${target}^{commit}`)}\` — the operand quoted as ONE argument exactly as rendered, because a ref name may legally carry characters the shell would otherwise expand or split (\`$\`, backticks and \`;\` all pass \`git check-ref-format\`), and an unquoted \`$\`-fragment can silently resolve a DIFFERENT existing ref instead — which takes a local branch, a remote-tracking ref, or an exact commit, proves it names an existing COMMIT, and prints the full object id. Fetch NOTHING for it, and do not go looking for it in the PR's repository: an explicitly named target is routinely a local branch, so asking that repository for \`refs/heads/<it>\` pins an unrelated same-named branch there, or fails outright on a target that was on disk all along. Where it does not resolve here, report \`ok: false\` naming what you tried, and substitute nothing.`
     : `The target is \`${target}\`, this PR's own base ref. Where it is a ref name, fetch it fresh first so you pin what it points at NOW — from the repository that ref lives in, which for this PR's base is the repository the PR itself is in (a PR's base always is). WHICH repository that is is already resolved and is handed to you here, in this PR's own URL: \`${packet.pr.url}\`, whose \`<owner>/<repo>\` IS that repository. Do not re-derive it from a bare \`gh repo view --json nameWithOwner\`, which with no repository argument answers for the repository the DIRECTORY it runs in resolves to — which need not be that repository. Then: \`git fetch <the remote whose URL is that repository, or that repository's URL where no remote points at it> refs/heads/<the ref>\`, moving no branch. Where it is already an exact commit, fetch nothing. Then resolve what you pinned once with \`git rev-parse --verify <it>^{commit}\` — \`FETCH_HEAD\` for a ref you just fetched, the commit itself where the target was already one — which both proves it names an existing COMMIT and prints the full object id.`;
-  const where = packet.pr && packet.pr.worktree
+}
+function rebaseLocation(packet) {
+  return packet.pr && packet.pr.worktree
     ? `Your working location is the worktree \`${packet.pr.worktree}\`. Before anything else, \`cd\` into it and verify \`git rev-parse --show-toplevel\` prints exactly that path; if not, STOP and report \`ok: false\`. Every command below runs there, and the main checkout — which is on some other branch — is none of this run's business.`
     : `You work in the repository's current checkout, which is on the branch this run is addressing. Do NOT create a worktree and do NOT switch branches: the branch advances under whoever is standing on it, which is this mode's contract rather than a surprise.`;
+}
+// The helper's answer handed on as the bytes it printed, in a fence longer than
+// any backtick run inside it, since a path may carry one.
+function rebaseFactsBlock(stdout) {
+  const text = String(stdout).replace(/\s+$/, "");
+  const longestRun = Math.max(0, ...(text.match(/`+/g) || []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
+  return `${fence}text\n${text}\n${fence}`;
+}
+// `facts` is the point's parsed `before` answer where one was read (a replay —
+// a proved no-op spawns no rebaser at all), else null; `carryable` says whether
+// a carry is possible at all, which only the pre-push point asks.
+function rebasePrompt(point, packet, target, explicitTarget, facts, carryable) {
+  const prePush = point === "pre-push";
+  const onto = facts ? facts.fields.onto : "";
+  const pin = facts
+    ? `This point's target \`${target}\` was pinned ahead of your spawn, to \`${onto}\` — the \`onto=\` of the facts above — so fetch NOTHING for it. Confirm it names a commit here with \`git rev-parse --verify ${onto}^{commit}\`, which must print exactly that OID; where it does not, report \`ok: false\` naming what it printed, and substitute nothing.`
+    : rebasePinStep(packet, target, explicitTarget);
+  const afterCommand = facts ? `review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" after --old-base ${facts.fields["fork-point"]} --old-tip ${facts.fields.branch} --new-base ${onto}` : "";
+  const factsSection = facts
+    ? `\n\n**The facts of this point — verified this turn.** \`review-cycle-rebase-facts before\` (the \`review-cycle\` skill's \`rebase-facts.sh\`, on PATH) read these from the repository's objects immediately before you were spawned, over the pinned base, and \`review-cycle-rebase-facts --help\` defines every line. Take them as read rather than working them out again by hand: \`fork-point=\` is where this branch's own commits start, \`replay=\` how many a rebase here replays at most, each \`merge=\` a merge in that range (step 4 still probes every one), and \`onto-path=\`/\`shared=\` the files that change underneath the branch and the ones it touches too, which is where a conflict can arise.\n\n${rebaseFactsBlock(facts.stdout)}`
+    : "";
+  const validateLead = carryable
+    ? `6. **Validate a rebase that replayed something — unless its validation is carried.** This point's validation MAY be carried: its facts show a replay over a base that changed none of this branch's files, and this run read each file the base did change and found none reaching beyond itself. So once the replay is done, run exactly \`${afterCommand}\` before validating. Where its first line is \`outcome=carry\` — every replayed commit patch-identical, whitespace included, over that same base — run NO build or test: report \`validationCarried: true\`, \`validationPassed: false\`, and that answer's lines verbatim in \`carryAnswer\`, in place of a validation outcome; the caller reads the same answer for itself and adopts the replay unvalidated only on its own reading. On any other answer, a failed call included, validate:`
+    : "6. **Validate a rebase that replayed something** —";
   return `Rebase one branch for a review-addressing run on PR #${packet.pr.number}, and nothing else. Read \`AGENTS.md\` / \`CLAUDE.md\` first — the build and test commands below come from there.
 
 ${DEPUTY_FINISH_IN_TURN}
 
 ${DESTROY_BOUNDARY}
 
-${where}
+${rebaseLocation(packet)}
 
 Branch: \`${packet.pr.workingBranch}\` (confirm with \`git branch --show-current\`; stop and report if it is anything else).
 This is the ${prePush ? "SECOND" : "FIRST"} of this run's two rebase points: ${prePush
     ? "the fixes are committed and the branch is about to be reviewed and pushed, so this lands them on the base as it stands NOW — the diff a reviewer reads is then the change itself rather than the base's drift, and the verdict that follows describes the exact tree that gets pushed."
     : "nothing has been fixed yet, so this puts the fixer on the code as it will look when merged rather than on a stale base."}
-Rebasing twice in one run is deliberate and cannot double-apply: each point pins its base to a commit and rebases onto that, so a base that has not moved since is already an ancestor of \`HEAD\` and git replays nothing — except to flatten a pure-join two-parent merge still in range (step 4 — an octopus halts there unprobed), which moves the tip once and leaves nothing for the second point to redo.
+Rebasing twice in one run is deliberate and cannot double-apply: each point pins its base to a commit and rebases onto that, so a base that has not moved since is already an ancestor of \`HEAD\` and git replays nothing — except to flatten a pure-join two-parent merge still in range (step 4 — an octopus halts there unprobed), which moves the tip once and leaves nothing for the second point to redo.${factsSection}
 
 1. **Preflight.** \`git status --porcelain\` must print nothing AND no Git operation may be in progress — \`git rev-parse --git-path rebase-merge\` and \`rebase-apply\` for an existing path, plus \`MERGE_HEAD\`, \`CHERRY_PICK_HEAD\`, \`REVERT_HEAD\`, \`BISECT_LOG\` (a tree left mid-cherry-pick prints empty porcelain). Either failing is \`ok: false\` with what you found in \`detail\`. Stash nothing, clean nothing, force nothing.
 2. **Pin the base.** ${pin} Report exactly that full OID as \`effectiveBase\` and rebase onto THAT OID, never onto the name, and never an abbreviation of it: a short id is a prefix, and a growing repository can make one match a second object, so the caller rejects anything but the full length. The name is not an answer: \`origin/<base>\` moves whenever anything else pushes or fetches, and every range this run delegates afterwards is taken against \`effectiveBase\`, so a name would bound a reviewer's diff at a tip this branch was never rebased onto. The caller rejects a non-commit \`effectiveBase\` and stops the run.
@@ -617,11 +781,50 @@ Rebasing twice in one run is deliberate and cannot double-apply: each point pins
 5. **Conflicts — by hunk, in place.** Preserve cleanly auto-merged changes elsewhere in each file. Whole-file \`git checkout --ours\`/\`--theirs\` is safe ONLY after inspecting the merged result and confirming the file carries no cleanly auto-merged content from the other side; otherwise it silently deletes a sibling's already-shipped behavior with no conflict marker left behind.
    - TRIVIAL (import/whitespace/formatting collisions, pure additions, or a patch the new base already represents) → resolve in-file and \`git add\` + \`git rebase --continue\`, or \`git rebase --skip\` for an already-represented commit. Narrate one line each in \`detail\`.
    - BEYOND THAT (a genuine semantic dilemma) → \`git rebase --abort\`, then CONFIRM the tree is clean and idle by step 1's two checks, and report \`halted: true\` with a \`question\` naming the conflicting files, the offending commit, and what the judgment turns on. Never leave the tree mid-rebase, and never guess a resolution: this run is unattended, and addressing review on a wrong base and then force-pushing is worse than not running. If the abort leaves unexpected files, preserve and report them rather than deleting anything.
-6. **Validate a rebase that replayed something** — the project's build AND its test suite, discovered from \`AGENTS.md\`/\`CLAUDE.md\`, then \`package.json\` scripts, then ecosystem signals. Report the outcome in \`validationPassed\` and what you ran in \`detail\`. A no-op rebase runs none and reports \`validationPassed: true\`. ${prePush
+${validateLead} the project's build AND its test suite, discovered from \`AGENTS.md\`/\`CLAUDE.md\`, then \`package.json\` scripts, then ecosystem signals. Report the outcome in \`validationPassed\` and what you ran in \`detail\`. A no-op rebase runs none and reports \`validationPassed: true\`. ${prePush
     ? "A failure here stops the run before the review verdict or the push can rest on the replay"
     : "A failure here stops the run rather than handing a fixer a branch that does not build for reasons it did not cause"} — report it rather than fixing it, and name the recovery ref so the maintainer can get back. If you redirect any build output to a file, create a UNIQUE directory for it first, OUTSIDE the checkout (\`mktemp -d "\${TMPDIR:-/tmp}/rebase-${point}.XXXXXX"\`) — never a fixed shared scratchpad name, since one session's agents share that directory and a fixed one has crossed results between concurrent runs before.
 
-Change nothing else: no commits of your own, no push, no PR mutation, no branch creation or deletion. Report \`ok\`, \`halted\`, \`noop\`, \`effectiveBase\`, \`before\`, \`after\`, \`recoveryRef\`, \`recoveryTip\`, \`validationPassed\`, \`detail\`, and \`question\` when you halted.`;
+Change nothing else: no commits of your own, no push, no PR mutation, no branch creation or deletion. Report \`ok\`, \`halted\`, \`noop\`, \`effectiveBase\`, \`before\`, \`after\`, \`recoveryRef\`, \`recoveryTip\`, \`validationPassed\`, ${carryable ? "\`validationCarried\` and \`carryAnswer\` where you ran the \`after\` command, " : ""}\`detail\`, and \`question\` when you halted.`;
+}
+
+// The facts of one point, read before anything is spawned to rebase: the pin
+// the rebaser would otherwise make, then `before` over that commit, relayed
+// verbatim. At the pre-push point it also asks the judgement a carry needs and
+// the helper cannot make, whether a file changing underneath the branch
+// reaches beyond itself: `delegating-a-rebase.md` keeps that judgement with the
+// caller, and an agent is the only caller here that can read a file.
+function rebaseFactsPrompt(point, packet, target, explicitTarget) {
+  const prePush = point === "pre-push";
+  return `Read the facts of ONE rebase point for a review-addressing run on PR #${packet.pr.number}, ahead of the rebase itself — the ${prePush ? "second point, before publication" : "first point, before any fixing"}. OBSERVE ONLY: rebase, commit, push, edit, check out and delete nothing; the pin's fetch below, which moves no branch, is the one state you may change. Your whole job is to pin the target to a commit and run ONE read-only command over it.
+
+${DEPUTY_FINISH_IN_TURN}
+
+${DESTROY_BOUNDARY}
+
+${rebaseLocation(packet)}
+
+1. **Pin the target.** ${rebasePinStep(packet, target, explicitTarget)} Where the pin fails, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and what you tried in \`detail\`, and STOP.
+2. **Read the facts.** Run exactly this, ONCE, with the full OID step 1 printed: \`review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" before --onto <that OID>\`. It is the dev-skills plugin's own script — the \`review-cycle\` skill's \`rebase-facts.sh\` — on PATH for this session; it reads objects and writes nothing, no ref, index or working tree, and fetches nothing. Where the shell cannot find it, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and \`detail\` "rebase-facts helper not found", and STOP — never work the facts out by hand in its place.
+3. **Report what it printed.** \`ran: true\`, \`exitStatus\` exactly as the shell reported it, and \`stdout\` VERBATIM — every line, in order, unedited and unsummarized — with \`stderr\` verbatim too where it exited anything but 0. Exit 0 is an answer; 1 is a failure (a commit that does not resolve, histories with no common ancestor) and 64 a usage error: report either as it happened and re-run nothing. Interpret nothing: the workflow parses the output itself.${prePush ? `
+4. **Judge the files changing underneath the branch.** Where the first line is \`outcome=replay\`, each \`onto-path=\` line names a file that differs between the branch's \`fork-point=\` and the pinned \`onto=\`. The helper answers for those files alone, and the review verdict this branch already passed is carried across the replay only where none of those changes reaches beyond its own file: build or lint configuration, a dependency manifest or lockfile, a generated contract, CI or test configuration, or tooling another file loads can change how the branch builds or behaves without touching any file it touches. Read each one its name does not settle (\`git diff <fork-point> <onto> -- <path>\`, both OIDs from the output), then report \`reachesBeyond: true\`, naming the file(s) and why in \`reachesBeyondWhy\`, where ANY does — or \`reachesBeyond: false\` only where you read every one and none does. Where the outcome is anything else, or the command did not run, leave both out.` : ""}`;
+}
+
+// The caller's own `after` reading once the rebaser has returned — never the
+// rebaser's account of its answer, which is `delegating-a-rebase.md`'s rule.
+// Its three commits are `before`'s `fork-point=`, `branch=` and `onto=`.
+function rebaseCarryPrompt(point, packet, facts) {
+  const f = facts.fields;
+  return `Read whether a review verdict survives the ${point} rebase that just ran on PR #${packet.pr.number}'s branch. OBSERVE ONLY: rebase, commit, push, fetch, edit, check out and delete nothing. Your whole job is to run ONE read-only command and hand back what it printed.
+
+${DEPUTY_FINISH_IN_TURN}
+
+${DESTROY_BOUNDARY}
+
+${rebaseLocation(packet)}
+
+1. Run exactly this, ONCE: \`review-cycle-rebase-facts -C "$(git rev-parse --show-toplevel)" after --old-base ${f["fork-point"]} --old-tip ${f.branch} --new-base ${f.onto}\`. It is the dev-skills plugin's own script — the \`review-cycle\` skill's \`rebase-facts.sh\` — on PATH for this session; it compares the replayed commits with the ones the branch held before the rebase, from objects alone, writes nothing and fetches nothing. Where the shell cannot find it, report \`ran: false\`, \`exitStatus: -1\`, an empty \`stdout\`, and \`detail\` "rebase-facts helper not found", and STOP — never compare the commits by hand in its place.
+2. Report \`ran: true\`, \`exitStatus\` exactly as the shell reported it, and \`stdout\` VERBATIM — every line, in order, unedited and unsummarized — with \`stderr\` verbatim too where it exited anything but 0 or 3. Exit 0 and 3 are both answers: 3 says the replay does not carry a verdict by itself, which is a finding and not a failure. 1 is a failure and 64 a usage error: report either as it happened and re-run nothing. Interpret nothing: the workflow parses the output itself.`;
 }
 
 // The fix -> review -> fix loop is the nested wf-review-cycle's, not this
@@ -879,7 +1082,7 @@ You may reclassify any item.`;
 // re-reading the threads after, so restating it would be the copy commit
 // 390156a declined, and items 3 and 4 are pre-merge check polling and
 // `gh pr merge --delete-branch`, which nothing in this pipeline performs.
-function publishPrompt(packet, dispositions, flags, deviations, deviationAssessments, recordOnly, preRebaseRecordOnly, closeOut) {
+function publishPrompt(packet, dispositions, flags, deviations, deviationAssessments, recordOnly, preRebaseRecordOnly, closeOut, carriedVerdict) {
   // The reviewers step 6 names to `address-review-ping`, in a fixed order.
   const pingSet = [flags.pingCodex && "codex", flags.pingClaude && "claude", flags.pingCopilot && "copilot"].filter(Boolean);
   // What the gather left out and why, per its `detail`: it reaches the PR
@@ -929,6 +1132,13 @@ function publishPrompt(packet, dispositions, flags, deviations, deviationAssessm
           ? [`**The cycle before the pre-push rebase**, whose verdict the re-verification over the rebased tree replaced — the delivery run it concluded over still failed, so it belongs in this same section rather than only in the run's result. ${flakeBody(preRebaseRecordOnly)}`]
           : []),
       ].join("\n\n")}`
+    : "";
+  // The third shape a run's verdict comes in, beside the one cycle over an
+  // unmoved tip and the two cycles a re-verified replay leaves: ONE cycle and
+  // TWO tips, the verdict rendered on the first and carried to the second. The
+  // pushed tree is one no reviewer saw, so the comment says which it is.
+  const carriedRecord = carriedVerdict
+    ? `\n\n## Verdict carried across the pre-push rebase\n\nThe passing verdict this publication rests on was rendered on \`${carriedVerdict.renderedOn}\`. The pre-push rebase then replayed the branch onto the fresh base, and \`review-cycle-rebase-facts after\` answered \`outcome=carry\` for that replay — every commit patch-identical, whitespace included, and no file the base changed is one the branch touches — so the verdict and its validation were carried to \`${carriedVerdict.carriedTo}\`, the tip being pushed, with no second review cycle and no post-rebase validation. Carry a section under this exact heading in the summary comment naming both tips and quoting that answer's lines verbatim, so the maintainer can see this tree was published on a carried verdict; do not soften or omit it.\n\n${JSON.stringify({ renderedOn: carriedVerdict.renderedOn, carriedTo: carriedVerdict.carriedTo, answer: String(carriedVerdict.answer || "").split(/\r?\n/).filter((l) => l.trim()) }, null, 2)}`
     : "";
   const closeOutRecord = closeOut
     ? `\n\n## Shipped without re-review — wording-level fixes\n\nThe review cycle concluded through its trivial-round close-out: its last fixer pass (\`${closeOut.range || ""}\`) held only non-semantic fixes, which a read-only diff check confirmed and no reviewer round re-read. Carry a section under this exact heading in the summary comment listing these verbatim, so the maintainer sees what that was; do not soften or omit it.\n\n${JSON.stringify({ edits: closeOut.edits || [], diffCheck: closeOut.verified || "" }, null, 2)}`
@@ -980,7 +1190,7 @@ Report a STRUCTURED result: set \`published: true\` ONLY if the push and every r
      - whichever of those it is, look at the thread before composing: in step 3's list, or, where that does not show it (it was resolved since triage), in what step 3's command prints with \`--all\` ahead of \`--repo\`. Where it already holds a reply of the authenticated user (\`gh api user --jq .login\`) giving this disposition — the same fix under another SHA is the same reply — or the disposition's \`detail\` carries an earlier turn's record saying the reply is ALREADY POSTED, compose no second one and write \`-\` in place of the reply file, on the same \`resolve\` or \`reply\` line the kind above calls for. A reply answering a comment made AFTER yours on that thread is a new reply, not a second one: compose it and give its file. The command posts no reply on a \`-\` line, reports the reply already there as \`reply=present\`, and refuses the line before any write (\`no-reply\`) where the thread holds no reply of yours.
    - \`standalone\` items (no thread to resolve): address them only in the Summary comment below; they get NO line in the dispositions file, and you post NOTHING on the comment they came from — a misfired bot finding (one carrying \`finding\`) included. Record their outcome by \`url\`, with the \`finding\` ordinal echoed beside it where the disposition carries one.
    - \`ci-failure\` items (no thread at all): address them only in the Summary comment's "CI" section below; step 3 is the only action a lane gets. Record their outcome by \`lane\`.
-5. Summary comment: write a top-level "Summary of Review Fixes" to a file — ${dev.length ? "opening with the locked-decision deviation section defined below, then " : ""}what was fixed (with proactive same-pattern fixes), a prominent "Pushed back — please re-examine" section, a "Deferred to follow-up tasks" section listing each deferral with its committed task file (agent-proposed deferrals flagged for confirmation), a "Top-level findings" section for every \`standalone\` disposition taken from a bot's misfired top-level comment (one carrying \`finding\`) — each with its disposition and the permalink of the comment it came from plus its \`N of M\` ordinal, since no thread carries the reply — a "CI" section where any \`ci-failure\` disposition is below — each lane named by its identity with the cause found and its disposition (fixed, re-run as an evidenced flake, or left for the maintainer's choice), a replayed lane with its recorded cause and disposition — and any ambiguous/skipped or newly-arrived items${recordOnly || preRebaseRecordOnly ? ", plus the delivery-run failure section defined below" : ""}${closeOut ? ", plus the shipped-without-re-review section defined below" : ""}${gatherLeftOut ? `, and — under a "Left out of this run's gather" heading — what the gather step reported it left out and why, VERBATIM: ${JSON.stringify(gatherLeftOut)} (a lane still in progress, a misfired finding whose freshness was only ambiguous and so was taken as none, a recorded comment that is gone — the maintainer-facing explanation the gather rules require, which reaches the PR through this comment alone)` : ""}${undelivered.length ? `, and — under a "Review input that never arrived" heading — every bot review the gather found claiming findings it delivered none of, each with its permalink, the bot (named plain, no @-mention) and what its body claimed, saying that nothing in this run addressed them because no thread and no finding text ever arrived: ${JSON.stringify(undelivered)}` : ""}. Write "codex"/"claude"/"copilot" plain (no bare @-mentions) so only the dedicated pings below trigger a re-review.
+5. Summary comment: write a top-level "Summary of Review Fixes" to a file — ${dev.length ? "opening with the locked-decision deviation section defined below, then " : ""}what was fixed (with proactive same-pattern fixes), a prominent "Pushed back — please re-examine" section, a "Deferred to follow-up tasks" section listing each deferral with its committed task file (agent-proposed deferrals flagged for confirmation), a "Top-level findings" section for every \`standalone\` disposition taken from a bot's misfired top-level comment (one carrying \`finding\`) — each with its disposition and the permalink of the comment it came from plus its \`N of M\` ordinal, since no thread carries the reply — a "CI" section where any \`ci-failure\` disposition is below — each lane named by its identity with the cause found and its disposition (fixed, re-run as an evidenced flake, or left for the maintainer's choice), a replayed lane with its recorded cause and disposition — and any ambiguous/skipped or newly-arrived items${recordOnly || preRebaseRecordOnly ? ", plus the delivery-run failure section defined below" : ""}${closeOut ? ", plus the shipped-without-re-review section defined below" : ""}${carriedVerdict ? ", plus the carried-verdict section defined below" : ""}${gatherLeftOut ? `, and — under a "Left out of this run's gather" heading — what the gather step reported it left out and why, VERBATIM: ${JSON.stringify(gatherLeftOut)} (a lane still in progress, a misfired finding whose freshness was only ambiguous and so was taken as none, a recorded comment that is gone — the maintainer-facing explanation the gather rules require, which reaches the PR through this comment alone)` : ""}${undelivered.length ? `, and — under a "Review input that never arrived" heading — every bot review the gather found claiming findings it delivered none of, each with its permalink, the bot (named plain, no @-mention) and what its body claimed, saying that nothing in this run addressed them because no thread and no finding text ever arrived: ${JSON.stringify(undelivered)}` : ""}. Write "codex"/"claude"/"copilot" plain (no bare @-mentions) so only the dedicated pings below trigger a re-review.
 
    Then publish it, and step 4's lines with it, by ONE command: \`address-review-publish --repo <owner>/<repo> --pr ${packet.pr.number} --dispositions <file> --summary <file>\`, with \`--no-threads\` in place of \`--dispositions <file>\` where step 4 wrote no line. It is the dev-skills plugin's own script, on PATH for this session; where the shell cannot find it, set \`published: false\`, \`aborted: "publish helper not found"\`, and STOP — never hand-run a reply, a resolve or the Summary comment in its place. It reads the PR's threads afresh through the scope-checked thread list and checks every thread id of yours against it before its first write; it threads each reply under the listed thread's own first comment, posts none where an equal reply of yours is already there, resolves only once the reply is on the thread, and posts the Summary last, only once every line succeeded and only where no comment of yours already holds it. So running it a second time with the same files repeats nothing. It prints \`key=value\` lines with \`outcome=\` first — a \`thread=\` line per disposition line, an \`unlisted=\` line per unresolved thread the file left out, which it never writes to, and \`summary=\`:
    - \`published\` → every reply, resolve and the Summary are on the PR. Put the URL of its \`summary=\` line in \`summaryCommentUrl\`.
@@ -988,7 +1198,7 @@ Report a STRUCTURED result: set \`published: true\` ONLY if the push and every r
    - \`malformed\`, \`no-reply\` → it wrote nothing and says which line, file or thread: correct it — a \`no-reply\` thread's line takes its reply file after all — and run the command again.
    - \`foreign-thread\`, \`contaminated\`, or still no outcome at all (after exit 1, which you retry once, or exit 64, a miswritten command, which you correct once) → that invocation wrote nothing: \`published: false\`, \`aborted\` with what it said, and STOP. A thread it refuses is not replied to or resolved any other way.
    Take \`threadOutcomes\` from the LAST answer that printed \`thread=\` lines — the first invocation's, where the retry printed none: \`reply=posted\` and \`reply=present\` are \`replied: true\`, \`reply=failed\` is false; \`resolve=done\` and \`resolve=already\` are \`resolved: true\`, anything else false. Name each \`unlisted=\` thread that is not an ambiguous-skipped item of this run in your report as feedback that arrived after triage.${dispositions.length ? "" : ` This is a ZERO-ITEM publication — the run gathered no unresolved thread, no standalone item and no failing CI lane, and continued because at gather time ${finalTip === recordedTip ? `the tip had moved under the run: it started on \`${startTip}\` and the gather ended on the recorded PR head \`${recordedTip}\`` : `the local tip stood at \`${finalTip}\` while the PR recorded \`${recordedTip}\``} — so the Summary comment STILL POSTS (it is what makes this zero-item run legible on the PR) and says exactly that in place of the per-item sections, naming those tips as the gather-time readings they are. Do NOT assert from them what the push above moved or which tip was reviewed — this run's rebase points may have rewritten the tip after the gather read those OIDs, and what actually landed is already stated by your own step-2 read-back and \`pushedNewCommits\`. Step 4 above has NOTHING to act on: the command runs with \`--no-threads\`, so no reply is posted and no thread resolved — there is no item to serve — and you report \`threadOutcomes: []\`, the complete account of a zero-item publication.`}
-6. Pings (only after push + summary succeeded, AND only when the push ACTUALLY advanced the remote branch with new commits or rewritten history — never on an \`Everything up-to-date\` no-op push): ${pingSet.length ? `run \`address-review-ping --repo <owner>/<repo> --pr ${packet.pr.number} ${pingSet.join(" ")}\`. It is the dev-skills plugin's own script, on PATH for this session; where the shell cannot find it, record 'ping helper not found' in \`pings\`, keep \`published: true\`, and post no ping by hand. Where this PR's URL is not on github.com its \`--repo\` takes \`<host>/<owner>/<repo>\`. It makes each ping as its own dedicated action (a comment holding only \`@codex review\` or \`@claude review\`; a reviewer REQUEST for Copilot, never an \`@copilot review\` comment — a bare \`@copilot\` mention drives Copilot's coding agent, which can start editing the branch, not its reviewer) and prints one line per reviewer. Post no ping any other way, and do not confirm the Copilot request yourself: the script confirms it from the PR's timeline, by the id of a \`review_requested\` event that was not there before the request. Record every line in \`pings\`: \`pinged=\` as posted; \`unconfirmed=copilot\` as 'copilot: requested, unconfirmed'; \`skipped=copilot\` as 'copilot: skipped (gh too old)', noting that the base image needs refreshing (\`agent-update\`) or a one-off manual re-request from the PR's web reviewer menu; \`failed=\` with the reason it gives. Anything but \`pinged=\` (exit 3, \`outcome=partial\`) is non-fatal — the push and summary already succeeded, so keep \`published: true\`: do not fail publication, and do NOT issue an unconfirmed request again. ` : "none requested. "}If nothing new was pushed this run (the remote ref already pointed at your HEAD — e.g. every disposition was already-addressed/push-back, or the branch was up to date), SKIP all pings even if requested above: re-requesting a review with nothing new to look at would spin the review->address->review loop forever. Likewise SKIP all pings where everything this run pushed is wording-level — wording, grammar, typos, comment phrasing, formatting, nothing touching behavior, logic, or the meaning of an acceptance criterion — judged by reading the pushed diff, not its commit messages: such a push summons no fresh review round, and the Summary says which reviewers were not pinged for that reason. Set \`pushedNewCommits\` to whether the push advanced the branch, and record which pings (if any) you posted in \`pings\`.${deviationLead}${flakeRecord}${closeOutRecord}
+6. Pings (only after push + summary succeeded, AND only when the push ACTUALLY advanced the remote branch with new commits or rewritten history — never on an \`Everything up-to-date\` no-op push): ${pingSet.length ? `run \`address-review-ping --repo <owner>/<repo> --pr ${packet.pr.number} ${pingSet.join(" ")}\`. It is the dev-skills plugin's own script, on PATH for this session; where the shell cannot find it, record 'ping helper not found' in \`pings\`, keep \`published: true\`, and post no ping by hand. Where this PR's URL is not on github.com its \`--repo\` takes \`<host>/<owner>/<repo>\`. It makes each ping as its own dedicated action (a comment holding only \`@codex review\` or \`@claude review\`; a reviewer REQUEST for Copilot, never an \`@copilot review\` comment — a bare \`@copilot\` mention drives Copilot's coding agent, which can start editing the branch, not its reviewer) and prints one line per reviewer. Post no ping any other way, and do not confirm the Copilot request yourself: the script confirms it from the PR's timeline, by the id of a \`review_requested\` event that was not there before the request. Record every line in \`pings\`: \`pinged=\` as posted; \`unconfirmed=copilot\` as 'copilot: requested, unconfirmed'; \`skipped=copilot\` as 'copilot: skipped (gh too old)', noting that the base image needs refreshing (\`agent-update\`) or a one-off manual re-request from the PR's web reviewer menu; \`failed=\` with the reason it gives. Anything but \`pinged=\` (exit 3, \`outcome=partial\`) is non-fatal — the push and summary already succeeded, so keep \`published: true\`: do not fail publication, and do NOT issue an unconfirmed request again. ` : "none requested. "}If nothing new was pushed this run (the remote ref already pointed at your HEAD — e.g. every disposition was already-addressed/push-back, or the branch was up to date), SKIP all pings even if requested above: re-requesting a review with nothing new to look at would spin the review->address->review loop forever. Likewise SKIP all pings where everything this run pushed is wording-level — wording, grammar, typos, comment phrasing, formatting, nothing touching behavior, logic, or the meaning of an acceptance criterion — judged by reading the pushed diff, not its commit messages: such a push summons no fresh review round, and the Summary says which reviewers were not pinged for that reason. Set \`pushedNewCommits\` to whether the push advanced the branch, and record which pings (if any) you posted in \`pings\`.${deviationLead}${flakeRecord}${closeOutRecord}${carriedRecord}
 
 ## Dispositions to publish
 
@@ -1671,9 +1881,9 @@ const zeroItemCarrier = { ...(zeroItemRun ? { zeroItem: zeroItemRun } : {}), ...
 // before anything is fixed, so the fixer works the code as it will look when
 // merged; and again once the fixes are committed, so the diff a reviewer reads
 // at push time is the change rather than the base's drift. Both are
-// unconditional on a run that reaches them — the difference from the prose
-// skill, which spawns no rebaser for a point its `rebase-facts.sh` proves a
-// no-op: here the rebaser is still what finds that out.
+// unconditional on a run that reaches them, and each starts from the facts
+// `review-cycle`'s `rebase-facts.sh` reads (`rebasePoint`), so a point it
+// proves a no-op costs one read-only deputy rather than a rebaser.
 // "Reaches them" is load-bearing, and it is where this pipeline's ordering
 // differs from the skill's step 2 (which rebases before it has even gathered the
 // threads): here one agent resolves the PR and gathers them together, so a run
@@ -1870,9 +2080,56 @@ const rebaseRecord = {
 // this branch was never rebased onto. None of those paths reclaims the
 // worktree: each is a halt, and a halted run's tree is what a maintainer
 // resumes from (`pr.worktree` names it in the result).
+// Every point starts from its facts (`delegating-a-rebase.md`). A proved no-op
+// is adopted on the helper's own lines and spawns no rebaser; anything else —
+// a replay, and every answer the reader refuses, a deputy that threw among
+// them — is delegated exactly as before, with the facts handed over where
+// there are any. At the pre-push point a replay's verdict may then carry, on
+// this run's own `after` reading alone.
+async function pointFacts(point, target) {
+  let reply = null;
+  try {
+    reply = await agent(rebaseFactsPrompt(point, packet, target, rebaseRecord.explicitTarget), { label: `facts-${point}`, schema: REBASE_FACTS_SCHEMA, effort: "low" });
+  } catch (e) {
+    log(`the ${point} rebase-facts reading threw: ${e && e.message ? e.message : String(e)}`);
+  }
+  return readRebaseFacts("before", reply);
+}
+async function pointCarry(point, facts, carryable, pinned) {
+  if (!carryable.carryable) return { carried: false, reason: carryable.reason };
+  if (pinned !== facts.fields.onto) return { carried: false, reason: `the rebase landed on \`${pinned}\`, not on \`${facts.fields.onto}\`, the commit its facts were read over` };
+  let reply = null;
+  try {
+    reply = await agent(rebaseCarryPrompt(point, packet, facts), { label: `facts-after-${point}`, schema: REBASE_FACTS_SCHEMA, effort: "low" });
+  } catch (e) {
+    log(`the ${point} rebase-facts \`after\` reading threw: ${e && e.message ? e.message : String(e)}`);
+  }
+  return rebaseCarry(facts, readRebaseFacts("after", reply));
+}
 async function rebasePoint(point, target) {
   phase("Rebase");
-  const report = await agent(rebasePrompt(point, packet, target, rebaseRecord.explicitTarget), {
+  const facts = await pointFacts(point, target);
+  const factsRecord = facts.ok ? { outcome: facts.outcome, answer: facts.stdout } : { unavailable: facts.reason };
+  if (facts.ok && facts.outcome === "noop") {
+    const f = facts.fields;
+    const skipped = {
+      point,
+      target,
+      skipped: true,
+      noop: true,
+      effectiveBase: f.onto,
+      before: f.branch,
+      after: f.branch,
+      facts: factsRecord,
+      detail: `skipped on the proof \`review-cycle-rebase-facts before\` gave — outcome=noop, branch=${f.branch}, onto=${f.onto}, fork-point=${f["fork-point"]} — so no rebaser was spawned and nothing was validated`,
+    };
+    rebaseRecord.points.push(skipped);
+    packet.pr.base = f.onto;
+    return { rebase: skipped };
+  }
+  const carryable = point === "pre-push" ? rebaseCarryable(facts) : null;
+  let carry = null;
+  const report = await agent(rebasePrompt(point, packet, target, rebaseRecord.explicitTarget, facts.ok ? facts : null, !!(carryable && carryable.carryable)), {
     label: `rebase-${point}`,
     schema: REBASE_SCHEMA,
   });
@@ -1906,7 +2163,7 @@ async function rebasePoint(point, target) {
     stop: {
       status,
       pr: packet.pr,
-      rebase: { ...rebaseRecord, stoppedAt: { point, target, ...(report || {}) } },
+      rebase: { ...rebaseRecord, stoppedAt: { point, target, facts: factsRecord, ...(carry ? { carry } : {}), ...(report || {}) } },
       ...zeroItemCarrier,
       detail,
       note: recoverySaved
@@ -1972,15 +2229,20 @@ async function rebasePoint(point, target) {
       );
     }
   }
+  // A replay at the pre-push point is read once more, by this run rather than
+  // the rebaser, ahead of the validation a carry stands in for.
+  if (carryable && report.noop !== true) carry = await pointCarry(point, facts, carryable, pinned);
   // Positively, not merely "did not report a failure": the acceptance condition
   // is that build+tests ran after every non-noop rebase, so a replay that
   // reports nothing about validation is as unusable as one that reports a
   // failure — and the two stop the run identically rather than one slipping
-  // through as `undefined !== false`.
-  if (report.noop !== true && report.validationPassed !== true) {
+  // through as `undefined !== false`. The one exception is a carry this run read
+  // for itself: a rebaser that skipped validation on its own `after` answer is
+  // otherwise stopped here like any other replay with no passing run.
+  if (report.noop !== true && report.validationPassed !== true && !(carry && carry.carried)) {
     return stop(
       "rebase-validation-failed",
-      `The ${point} rebase replayed commits without reporting a PASSING post-rebase build and test run (validationPassed: ${JSON.stringify(report.validationPassed === undefined ? null : report.validationPassed)}): ${report.detail || "no detail reported"}`,
+      `The ${point} rebase replayed commits without reporting a PASSING post-rebase build and test run (validationPassed: ${JSON.stringify(report.validationPassed === undefined ? null : report.validationPassed)}): ${report.detail || "no detail reported"}${carry ? ` Nor was its validation carried: ${carry.reason}.` : ""}`,
     );
   }
   // The way back, required rather than hoped for. Both halves were read above,
@@ -2003,8 +2265,11 @@ async function rebasePoint(point, target) {
       { note: `Nothing was pushed. The branch is where the rebase left it, and \`${recoveryRef}\` was NOT shown resolving to the tip it started from — check that ref yourself before treating it as this branch's way back.` },
     );
   }
-  const record = { point, target, ...report, effectiveBase: pinned, recoveryRef, recoveryTip };
+  const record = { point, target, ...report, effectiveBase: pinned, recoveryRef, recoveryTip, facts: factsRecord, ...(carry ? { carry } : {}) };
   rebaseRecord.points.push(record);
+  // The run-level fact the result and the summary comment name: the tip the
+  // verdict was rendered on, the tip it was carried to, and the answer.
+  if (carry && carry.carried) rebaseRecord.carriedVerdict = { point, renderedOn: carry.renderedOn, carriedTo: carry.carriedTo, answer: carry.answer };
   // The pinned commit becomes this run's effective review base and the
   // boundary of every range delegated from here on, replacing the ref NAME
   // gather reported. `rebased` latches true across the two points: publication
@@ -2483,6 +2748,15 @@ if (cycle.verdict === "error") {
 // verdict that authorizes the push describes the exact tree being pushed. A
 // no-op replays nothing, so the verdict already standing describes that tree
 // and no round is spent proving it.
+// A replay this run's own `after` reading answers `outcome=carry` for is the
+// one exception, and a deliberate one. The skill reviews after this point and
+// so carries only its step 5 validation across such a replay; here the point
+// falls AFTER the verdict, which `delegating-a-rebase.md` lets keep that
+// verdict only by the carry — every replayed commit patch-identical over a
+// base that changed none of the branch's files, read for a change reaching
+// beyond its own file by an agent before the spawn. Such a verdict was rendered
+// on the pre-rebase tip, and the result and the summary comment say so, naming
+// both tips and the answer.
 // That is deliberately the WEAKER of the two conditions the skill's step 2
 // states, and the divergence is bounded here rather than closed: the skill also
 // asks that no push-authorizing verdict be rendered on a tree whose last base
@@ -2497,7 +2771,8 @@ if (cycle.verdict === "error") {
 // until the budget runs out and the run stops unpublished. This pipeline runs
 // the pair exactly ONCE, so the residual is that one cycle wide — the
 // re-verification's own fixes sit on a base pinned before them — and the
-// exact-tree condition is the one this pipeline keeps and publication rests on.
+// exact-tree condition, short of a carry, is the one this pipeline keeps and
+// publication rests on.
 // It runs on `no-push` runs too, exactly as the skill's step 5 does: the local
 // branch is left on the fresh base either way, and a dry run that reported a
 // pass on a tree it then rebased would be reporting on nothing.
@@ -2529,7 +2804,7 @@ if (cycle.verdict === "pass" && !flags.noRebase) {
       note: withRecordNote(second.stop.note),
     };
   }
-  if (!second.rebase.noop) {
+  if (!second.rebase.noop && !rebaseRecord.carriedVerdict) {
     phase("Fix and verify");
     // The cycle that passed on the previous base. Its `workReport` is what the
     // re-verification is told to carry forward and what its reviewer compares
@@ -3227,7 +3502,7 @@ const publishDispositions = workReport.map((d) => {
   const withUrl = typeof gathered.url === "string" && gathered.url ? { ...entry, url: gathered.url } : entry;
   return instances ? { ...withUrl, instances } : withUrl;
 });
-const publishReport = await agent(publishPrompt(packet, publishDispositions, publishFlags, cycle.deviations, cycle.deviationAssessments, cycle.recordOnly, cycle.preRebaseRecordOnly, cycle.closeOut), {
+const publishReport = await agent(publishPrompt(packet, publishDispositions, publishFlags, cycle.deviations, cycle.deviationAssessments, cycle.recordOnly, cycle.preRebaseRecordOnly, cycle.closeOut, rebaseRecord.carriedVerdict), {
   label: "publish",
   schema: PUBLISH_SCHEMA,
 });

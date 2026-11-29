@@ -4325,6 +4325,132 @@ function collisionsForRebase(task, collisions, merged, advance) {
   return { settle: collisions.filter((c) => !deferred.includes(c)), deferred };
 }
 
+// BEGIN SHARED SECTION: rebase-facts-reader
+// Byte-identical in wf-address-review.js and wf-address-tasks.js, which
+// `test-address-review-reconcile.mjs` asserts, and runs the helper's real
+// output through: a reader that drifted between the two would let one workflow
+// skip a point or carry a verdict on an answer the other refuses.
+//
+// Both workflows start a rebase point from the `review-cycle` skill's
+// `rebase-facts.sh`, reached by an agent as `review-cycle-rebase-facts`, and act
+// on its answers as that skill's `delegating-a-rebase.md` says: a point proved a
+// no-op spawns no rebaser, and a replay proved patch-identical over a base that
+// changed none of the branch's files carries the verdict it already had. A
+// workflow runs no git, so each answer arrives as an agent's VERBATIM relay of
+// the helper's stdout and is parsed here, never taken from a restated field —
+// the way `parseOverlapOutput` reads `overlap.sh`. Two of the answers switch
+// checks OFF, so the reader is strict: output short of the whole,
+// self-consistent answer the helper prints, or beside an exit status the helper
+// never gives that outcome, is `ok: false`, and `ok: false` decides nothing —
+// the point is delegated and the replay verified, exactly as without it.
+const REBASE_FACTS_SCHEMA = {
+  type: "object",
+  properties: {
+    ran: { type: "boolean", description: "true when `review-cycle-rebase-facts` was found and executed, whatever it exited with; false when the shell could not find it, it could not be started, or a step before it failed." },
+    exitStatus: { type: "integer", description: "The command's exit status, exactly as the shell reported it. 0 and 3 are both answers; -1 where `ran` is false." },
+    stdout: { type: "string", description: "Everything the command printed on stdout, VERBATIM: every line, in order, unedited and unsummarized. Empty where it printed nothing." },
+    stderr: { type: "string", description: "Everything the command printed on stderr, verbatim, whenever the exit status was anything but 0 or 3; may be empty otherwise." },
+    reachesBeyond: { type: "boolean", description: "Only where the brief asks for the judgement: true where ANY file an `onto-path=` line names is a change that reaches beyond its own file (build or lint configuration, a dependency manifest or lockfile, a generated contract, CI or test configuration, tooling another file loads), false only where you read every one and none does. Leave it out where the brief does not ask, and where you could not judge." },
+    reachesBeyondWhy: { type: "string", description: "Beside `reachesBeyond`: the files that decided it and why, in a line." },
+    detail: { type: "string" },
+  },
+  required: ["ran", "exitStatus", "stdout"],
+};
+const REBASE_FACTS_OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+// Per command: the outcomes this reader accepts, each with the exit status the
+// helper gives it, and the single-valued keys it may print. `stale-parent`
+// answers a `--parent-tip` neither workflow passes, so it is no answer here.
+const REBASE_FACTS_SHAPE = {
+  before: { outcomes: { noop: 0, replay: 0 }, oids: ["branch", "onto", "fork-point"], counts: ["replay", "merges", "onto-ahead"], keys: ["branch", "onto", "fork-point", "replay", "merges", "onto-ahead", "paths"] },
+  after: { outcomes: { unchanged: 0, carry: 0, verify: 3 }, oids: ["old-base", "old-tip", "new-base", "new-tip"], counts: ["old-commits", "new-commits"], keys: ["old-base", "old-tip", "new-base", "new-tip", "identical", "reason", "differs", "old-commits", "new-commits", "paths"] },
+};
+function parseRebaseFacts(command, stdout, exitStatus) {
+  const bad = (reason) => ({ ok: false, reason });
+  const shape = REBASE_FACTS_SHAPE[command];
+  if (!shape) return bad(`\`${command}\` is not a command this reader knows`);
+  const lines = String(stdout == null ? "" : stdout).split(/\r?\n/).filter((l) => l.trim() !== "");
+  if (!lines.length) return bad("it printed nothing");
+  const outcome = ((lines[0].match(/^outcome=(.*)$/) || [])[1] || "").trim();
+  if (!Object.prototype.hasOwnProperty.call(shape.outcomes, outcome)) return bad(`its first line is ${JSON.stringify(lines[0])}, not an \`outcome=\` this workflow acts on for \`${command}\``);
+  if (exitStatus !== shape.outcomes[outcome]) return bad(`it printed \`outcome=${outcome}\` beside exit status ${JSON.stringify(exitStatus)}, where the helper exits ${shape.outcomes[outcome]} on that answer`);
+  const fields = {};
+  const lists = { merge: [], "onto-path": [], shared: [] };
+  for (const line of lines.slice(1)) {
+    const eq = line.indexOf("=");
+    const key = eq > 0 ? line.slice(0, eq) : "";
+    if (Object.prototype.hasOwnProperty.call(lists, key)) {
+      lists[key].push(line.slice(eq + 1));
+    } else if (shape.keys.includes(key) && !Object.prototype.hasOwnProperty.call(fields, key)) {
+      fields[key] = line.slice(eq + 1).trim();
+    } else {
+      return bad(`the line ${JSON.stringify(line)} is not one this reader knows, or repeats a key`);
+    }
+  }
+  const missing = shape.oids.filter((k) => !REBASE_FACTS_OID.test(fields[k] || ""));
+  if (missing.length) return bad(`it names no full commit OID as ${missing.map((k) => `\`${k}=\``).join(", ")}`);
+  const parsed = { ok: true, command, outcome, fields, lists };
+  if (outcome === "unchanged") return Object.keys(fields).length === shape.oids.length && !lists.merge.length && !lists["onto-path"].length && !lists.shared.length ? parsed : bad("`outcome=unchanged` printed more than its four commits");
+  const uncounted = shape.counts.filter((k) => !/^\d+$/.test(fields[k] || ""));
+  if (uncounted.length) return bad(`it prints no count as ${uncounted.map((k) => `\`${k}=\``).join(", ")}`);
+  if (fields.paths !== "disjoint" && fields.paths !== "shared") return bad(`\`paths=${fields.paths || ""}\` is neither \`disjoint\` nor \`shared\``);
+  if ((fields.paths === "shared") !== (lists.shared.length > 0)) return bad(`\`paths=${fields.paths}\` beside ${lists.shared.length} \`shared=\` line(s)`);
+  if (lists.shared.some((p) => !lists["onto-path"].includes(p))) return bad("a `shared=` file is not among the `onto-path=` files the base changed");
+  if (command === "before") {
+    if (Number(fields.merges) !== lists.merge.length || !lists.merge.every((m) => REBASE_FACTS_OID.test(m.trim()))) return bad(`\`merges=${fields.merges}\` beside ${lists.merge.length} \`merge=\` line(s)`);
+    // The proof a point needs no rebaser: its own commits start AT the target,
+    // with nothing to replay and no merge a replay would flatten.
+    if (outcome === "noop" && (fields["fork-point"] !== fields.onto || fields.replay !== "0" || fields.merges !== "0")) return bad("`outcome=noop` over a fork point that is not `onto=`, or with commits or merges to replay");
+    return parsed;
+  }
+  if (lists.merge.length) return bad("`after` printed a `merge=` line");
+  if (fields.identical !== "yes" && fields.identical !== "no") return bad(`\`identical=${fields.identical || ""}\` is neither \`yes\` nor \`no\``);
+  // Both halves of the carry are the helper's one answer; this only refuses an
+  // output whose own lines contradict the outcome it leads with.
+  if (outcome === "carry" && (fields.identical !== "yes" || fields.paths !== "disjoint" || fields["old-commits"] !== fields["new-commits"])) return bad("`outcome=carry` over lines that are not identical and disjoint");
+  if (outcome === "verify" && fields.identical === "yes" && fields.paths === "disjoint") return bad("`outcome=verify` over lines that are identical and disjoint");
+  return parsed;
+}
+// The judgement beside a `before` answer rides along as the agent reported it:
+// it is the agent's to make and `rebaseCarryable`'s to require.
+function readRebaseFacts(command, reply) {
+  if (!reply || typeof reply !== "object") return { ok: false, reason: "the agent returned nothing usable" };
+  if (reply.ran !== true) return { ok: false, reason: (typeof reply.detail === "string" && reply.detail.trim()) || "the command was not run, and no reason was reported" };
+  const parsed = parseRebaseFacts(command, reply.stdout, reply.exitStatus);
+  if (!parsed.ok) return { ok: false, reason: `its output could not be read — ${parsed.reason}` };
+  return { ...parsed, stdout: String(reply.stdout), reachesBeyond: reply.reachesBeyond, reachesBeyondWhy: typeof reply.reachesBeyondWhy === "string" ? reply.reachesBeyondWhy : "" };
+}
+// Whether a replay COULD carry, read ahead of the spawn: only that decides
+// whether the rebaser is told its validation may be carried, and whether an
+// `after` reading is taken at all. A replay over a shared file or through a
+// merge can never answer `carry`, and an agent's judgement of the files under
+// the branch is required positively — the script never carries on the helper's
+// answer alone where no agent read them.
+function rebaseCarryable(facts) {
+  if (!facts || !facts.ok || facts.outcome !== "replay") return { carryable: false, reason: facts && !facts.ok ? `no usable \`before\` answer (${facts.reason})` : "the point's facts were not a replay" };
+  if (facts.fields.paths !== "disjoint") return { carryable: false, reason: "the base changed files the branch touches (`paths=shared`)" };
+  if (facts.fields.merges !== "0") return { carryable: false, reason: "a merge is in range, which a replay flattens" };
+  if (facts.reachesBeyond !== false) return { carryable: false, reason: facts.reachesBeyond === true ? `the facts agent judged a change under the branch to reach beyond its own file: ${facts.reachesBeyondWhy || "(no reason given)"}` : "no agent reported judging the files the base changed" };
+  return { carryable: true, reason: "" };
+}
+// The carry itself: the caller's OWN `after` answer is `outcome=carry`, about
+// the very replay `before` described — its old base, old tip and new base being
+// that answer's fork point, branch and onto — over the same files underneath it
+// that were judged ahead of the spawn. Anything else re-verifies.
+function rebaseCarry(facts, after) {
+  const able = rebaseCarryable(facts);
+  if (!able.carryable) return { carried: false, reason: able.reason };
+  if (!after || !after.ok) return { carried: false, reason: `no usable \`after\` answer (${after ? after.reason : "none was read"})` };
+  if (after.outcome !== "carry") return { carried: false, reason: `\`after\` answered \`outcome=${after.outcome}\``, answer: after.stdout };
+  const b = facts.fields;
+  const a = after.fields;
+  if (a["old-base"] !== b["fork-point"] || a["old-tip"] !== b.branch || a["new-base"] !== b.onto) return { carried: false, reason: "the `after` answer is about another replay than the one `before` described", answer: after.stdout };
+  const judged = facts.lists["onto-path"];
+  const read = after.lists["onto-path"];
+  if (judged.length !== read.length || read.some((p) => !judged.includes(p))) return { carried: false, reason: "the files `after` says changed underneath the branch are not the ones judged before the spawn", answer: after.stdout };
+  return { carried: true, renderedOn: a["old-tip"], carriedTo: a["new-tip"], answer: after.stdout };
+}
+// END SHARED SECTION: rebase-facts-reader
+
 const TASK_REBASE_SCHEMA = {
   type: "object",
   properties: {

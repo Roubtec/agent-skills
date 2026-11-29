@@ -879,6 +879,18 @@ const deviationAssessments = [
 ];
 const publishPacket = { pr: { number: 42, url: "https://example.invalid/pr/42", branch: "b", workingBranch: "b", base: "main", headOid: "deadbeef", rebased: false }, items: [] };
 const publishPacketWorktree = { ...publishPacket, pr: { ...publishPacket.pr, locationMode: "worktree", worktree: "/w/.worktrees/c/pr-42" } };
+// A point's parsed `review-cycle-rebase-facts before` answer, in the shape the
+// workflows' shared reader returns: what the rebaser and the `after` reading
+// are handed (task 063a).
+const rebaseFacts = {
+  ok: true,
+  command: "before",
+  outcome: "replay",
+  fields: { branch: "a".repeat(40), onto: "b".repeat(40), "fork-point": "c".repeat(40), replay: "2", merges: "0", "onto-ahead": "3", paths: "disjoint" },
+  lists: { merge: [], "onto-path": ["docs/changelog.md"], shared: [] },
+  stdout: `outcome=replay\nbranch=${"a".repeat(40)}\nonto=${"b".repeat(40)}\nfork-point=${"c".repeat(40)}\nreplay=2\nmerges=0\nonto-ahead=3\npaths=disjoint\nonto-path=docs/changelog.md\n`,
+  reachesBeyond: false,
+};
 
 // The cycle briefs, each rendered under BOTH configurations, because
 // cycleContract() branches on whether the consumer overrode the role.
@@ -994,6 +1006,9 @@ const FIXTURES = {
       // to keep off the main checkout — the "new branch inside an existing
       // builder" gap again, closed the same way.
       ["publishPrompt (worktree mode)", (f) => f.publishPrompt(publishPacketWorktree, [], { push: true, pingCodex: false }), NO_BUILD],
+      // A verdict carried across the pre-push rebase (task 063a): one cycle,
+      // two tips, and a section the summary comment owes.
+      ["publishPrompt (carried verdict)", (f) => f.publishPrompt(publishPacket, [], { push: true, pingCodex: false }, [], [], undefined, undefined, undefined, { point: "pre-push", renderedOn: "a".repeat(40), carriedTo: "d".repeat(40), answer: "outcome=carry\n" }), NO_BUILD],
     ],
     // The delegated rebase brief branches twice: on WHICH of the run's two
     // points it is (the purpose paragraph and the validation wording), and on
@@ -1004,6 +1019,23 @@ const FIXTURES = {
       ["rebasePrompt (pre-fix, inline)", (f) => f.rebasePrompt("pre-fix", publishPacket, "main"), rebaseTempDirectory("pre-fix")],
       ["rebasePrompt (pre-push, inline)", (f) => f.rebasePrompt("pre-push", publishPacket, "main"), rebaseTempDirectory("pre-push")],
       ["rebasePrompt (pre-fix, worktree mode)", (f) => f.rebasePrompt("pre-fix", publishPacketWorktree, "abc1234def5678"), rebaseTempDirectory("pre-fix")],
+      // Task 063a's two arms: handed the point's facts and its pinned commit,
+      // and at the pre-push point also told its validation may be carried —
+      // which still orders the build on every answer but `carry`.
+      ["rebasePrompt (pre-fix, handed the facts)", (f) => f.rebasePrompt("pre-fix", publishPacket, "main", false, rebaseFacts, false), rebaseTempDirectory("pre-fix")],
+      ["rebasePrompt (pre-push, facts and a carry offered)", (f) => f.rebasePrompt("pre-push", publishPacketWorktree, "main", false, rebaseFacts, true), rebaseTempDirectory("pre-push")],
+    ],
+    // The read-only readings either side of the rebaser (task 063a): one
+    // command each, no build. The pre-push facts reading adds the judgement
+    // arm, and both branch on the working location like the rebaser does.
+    rebaseFactsPrompt: [
+      ["rebaseFactsPrompt (pre-fix, inline)", (f) => f.rebaseFactsPrompt("pre-fix", publishPacket, "main", false), NO_BUILD],
+      ["rebaseFactsPrompt (pre-push, worktree mode, the judgement)", (f) => f.rebaseFactsPrompt("pre-push", publishPacketWorktree, "main", false), NO_BUILD],
+      ["rebaseFactsPrompt (explicit target)", (f) => f.rebaseFactsPrompt("pre-fix", publishPacket, "my-local-base", true), NO_BUILD],
+    ],
+    rebaseCarryPrompt: [
+      ["rebaseCarryPrompt (inline)", (f) => f.rebaseCarryPrompt("pre-push", publishPacket, rebaseFacts), NO_BUILD],
+      ["rebaseCarryPrompt (worktree mode)", (f) => f.rebaseCarryPrompt("pre-push", publishPacketWorktree, rebaseFacts), NO_BUILD],
     ],
     // The disposition record's one PR write. It branches on the working
     // location exactly as `publishPrompt` does — and only the worktree arm tells
