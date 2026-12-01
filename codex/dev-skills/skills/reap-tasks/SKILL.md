@@ -59,14 +59,16 @@ Give each one the sweep's build and test evidence (below) as settled, so it does
 
 A reaped task has normally been merged through a PR that the project's CI built and tested, after its implementer built and tested it too, so running the build or the test suite again costs time and tokens and almost never tells the sweep anything those runs did not.
 Do not run either by default: CI's verdict on the delivered work is the evidence that the code builds and its tests pass.
-Where one cheap read can confirm that verdict — the check rollup of a delivering PR, or of the default-branch commit the checkout stands on (`gh pr checks <PR#>`, `gh run list --commit <sha>`) — read it rather than assume it.
+Where one cheap read can confirm that verdict, read it rather than assume it.
+A passing run on the default-branch commit the checkout stands on (`gh run list --commit <sha>`) is the strongest form, because it vouches for the delivered work combined rather than each piece apart.
+Where the project runs nothing on its default branch, the delivering PRs' check rollups (`gh pr checks <PR#>`) are the verdict.
 
 Run a build or tests locally only where there is reason to expect an answer CI has not already given:
 
 - **CI does not cover it.**
   The project has no CI, its CI does not run the build or the tests in question, or the work never went through it — a fresh project, a bare-bones repository setup, work delivered without a PR, no remote or no source control at all.
 - **CI's verdict does not describe this code.**
-  The verdict is missing or unsettled, or the checkout carries code CI never ran on: local commits, uncommitted edits, or merges it only ever tested apart that touch the same code.
+  The verdict is missing or unsettled, or the checkout carries code CI never ran on: local commits, uncommitted edits, or, where nothing ran on the default branch after they landed, merges tested only apart that touch the same code.
 - **A task names a check CI does not run.**
   Run that check when the task's acceptance criteria or validation steps call for it.
 - **Inspection leaves a specific doubt that a run would settle.**
