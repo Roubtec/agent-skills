@@ -52,7 +52,28 @@ Base the choice on dependency structure, validation cost, and the risk of confli
 
 Open every verification subagent's prompt with this line, filling in the absolute path of the `subagent-boundary.md` that sits beside this file: "Before your first command, read `<path>/subagent-boundary.md` in full; it binds you. Whatever else you read, never run `rm -rf`, `git reset --hard`, `git clean`, `git branch -f`, `git update-ref`, `git gc`, or a force-push beyond what this prompt spells out, wherever you believe you are standing."
 A subagent that may need to verify something in a way that could change state is sent to a disposable clone: name `dc-enter <slug>` in its prompt with a slug unique to it, and never leave the destination to the subagent.
-A reap sweep has no worktree isolation at all — every subagent you spawn shares the one checkout — so say in the prompt which build it may run and where its output goes.
+A reap sweep has no worktree isolation at all — every subagent you spawn shares the one checkout — so say in the prompt whether it may run a build or tests at all, and if so which ones and where their output goes.
+Give each one the sweep's build and test evidence (below) as settled, so it does not go and reproduce it.
+
+## Build and test evidence
+
+A reaped task has normally been merged through a PR that the project's CI built and tested, after its implementer built and tested it too, so running the build or the test suite again costs time and tokens and almost never tells the sweep anything those runs did not.
+Do not run either by default: CI's verdict on the delivered work is the evidence that the code builds and its tests pass.
+Where one cheap read can confirm that verdict — the check rollup of a delivering PR, or of the default-branch commit the checkout stands on (`gh pr checks <PR#>`, `gh run list --commit <sha>`) — read it rather than assume it.
+
+Run a build or tests locally only where there is reason to expect an answer CI has not already given:
+
+- **CI does not cover it.**
+  The project has no CI, its CI does not run the build or the tests in question, or the work never went through it — a fresh project, a bare-bones repository setup, work delivered without a PR, no remote or no source control at all.
+- **CI's verdict does not describe this code.**
+  The verdict is missing or unsettled, or the checkout carries code CI never ran on: local commits, uncommitted edits, or merges it only ever tested apart that touch the same code.
+- **A task names a check CI does not run.**
+  Run that check when the task's acceptance criteria or validation steps call for it.
+- **Inspection leaves a specific doubt that a run would settle.**
+  Run the narrowest command that settles it, not the whole suite.
+
+Settle this once for the whole sweep, in the orchestrator, before any per-task verification starts: one decision, and at most one full run, serves every task.
+Say in the summary which evidence the sweep rested on — a CI verdict it read, one it took on trust, or a local run and what made that run necessary.
 
 ## Reaping process
 
@@ -69,13 +90,13 @@ For every task file:
 
 1. **Read the task file fully**, including its acceptance criteria, validation steps, scope, implementation notes, and spec divergences.
 
-2. **Run a full build** and verify there are no type errors.
-   A build failure is an automatic blocker regardless of whether the task's acceptance criteria mention it.
+2. **Establish that the code builds** and type-checks, from the sweep's build and test evidence above rather than from a fresh build per task.
+   A build failure is an automatic blocker regardless of whether the task's acceptance criteria mention it, whether CI reported it or a local run found it.
    Output that must land in a file goes to a path namespaced by the task number, or one created with `mktemp -d` — never a fixed shared scratchpad name: one session's agents share that directory, and two of them redirecting to `<scratchpad>/verify.log` once had one report a verdict for the wrong branch.
-   When you spawn a subagent to run the build, hand it the path rather than leaving it to choose.
+   When you spawn a subagent to run a build or tests, hand it the path rather than leaving it to choose.
 
 3. **Inspect the implementation** to verify delivery.
-   Do not take file existence at face value — read the relevant source files, check route behavior, verify that tests exist and pass, confirm that types are sound, and validate that the implementation matches the task's stated intent.
+   Do not take file existence at face value — read the relevant source files, check route behavior, verify that tests exist and that the same evidence shows them passing, confirm that types are sound, and validate that the implementation matches the task's stated intent.
 
 4. **Compare against legacy references** when the task cites them.
    Verify that behavioral fidelity has been preserved unless the task explicitly documents a spec divergence.
@@ -143,4 +164,5 @@ After reaping all tasks, provide a clear summary to the user:
 
 - Which tasks were closed (satisfied and moved into `done/`).
 - Which tasks produced follow-up work, with a brief description of what remains.
+- Which build and test evidence the sweep rested on, and anything that was run locally and why.
 - Any observations that fall outside the reaped tasks but are worth flagging.
