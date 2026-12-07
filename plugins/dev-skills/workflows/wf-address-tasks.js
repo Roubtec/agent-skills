@@ -1255,15 +1255,16 @@ function cycleDeviationVerdict(recommendation) {
 //                   with no round entries at all — a container without it has
 //                   nothing to report. Present but unusable is still reported.
 //   directLaunch    whether the script can start the provider itself where the
-//                   `peer-review-run` helper is absent or its verdict names no
-//                   review file; false where the helper is the only route
+//                   `peer-review-run` helper is absent, predates the provider,
+//                   or names no review file in its verdict; false where the
+//                   helper is the only route (no provider today)
 //   launchNote      a provider setting the launch must leave alone
 const CYCLE_PEER_PROVIDERS = [
   { id: "codex", quietWhenAbsent: false, directLaunch: true, launchNote: "" },
   {
     id: "muse",
     quietWhenAbsent: true,
-    directLaunch: false,
+    directLaunch: true,
     launchNote: " Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the user's saved Muse setting, and this stage leaves it as saved.",
   },
 ];

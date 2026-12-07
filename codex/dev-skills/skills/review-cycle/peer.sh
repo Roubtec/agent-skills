@@ -70,8 +70,9 @@
 #            foreground: give this call a tool wait of at least 570 seconds.
 #            Otherwise, or where its passed/issues result names no readable
 #            review file, codex and claude are launched directly, detached,
-#            and `run` answers `outcome=launched` at once; muse has no direct
-#            launch and is `unavailable` without the helper. A launch that
+#            and `run` answers `outcome=launched` at once; muse is launched so
+#            only where the helper is absent from PATH or predates it, as one
+#            attempt of twice --deadline. A launch that
 #            fails its identity handoff started no provider: it answers
 #            `failed` and exits 0. A launch that cannot be recorded is stopped
 #            again before `run` answers.
@@ -82,7 +83,7 @@
 #            seconds per attempt, doubled for the one attempt of a long
 #            budget): call `collect` again. At the deadline the
 #            provider is stopped (TERM, up to ten seconds, KILL, up to ten
-#            more), each signal sent only to a PID whose /proc start time
+#            more), each signal sent only to a PID whose start time
 #            still matches the one recorded at launch. On a short budget a
 #            timeout or a crash is retried once, in a fresh attempt directory,
 #            only after the first provider is confirmed dead. A detached provider leaves no exit
@@ -143,8 +144,9 @@
 # itself failed before it could classify anything; 64 on a usage error.
 #
 # Needs jq to read a `peer-review-run` or claude result (without it codex is
-# launched directly), and Linux /proc for the direct launch. Written for bash
-# 3.2 and later.
+# launched directly), and for the direct launch a way to tell one process
+# from a later one under its PID: Linux /proc, or `ps` where there is none
+# (macOS). Written for bash 3.2 and later.
 set -u
 umask 077
 
@@ -165,7 +167,9 @@ PROOF_ABSENT='diff evidence unreadable or proof absent'
 # verdict this script cannot read is a disagreement with the helper, not a sign
 # of a struggling provider.
 RESTATE_UNREAD='helper result reported a restated verdict that no readable restateFile carries'
+# Empty where this system has no /proc: identity is then read from `ps`.
 PEER_PROC_ROOT=/proc
+[ -r /proc/self/stat ] || PEER_PROC_ROOT=""
 POLL="${REVIEW_CYCLE_PEER_POLL_SECONDS:-2}"
 SELF="${BASH_SOURCE[0]}"
 
@@ -232,8 +236,10 @@ emit() { # <outcome> <reason>
 # What differs per provider: the helper's attempt budget before the review's
 # size is known (muse gets one long attempt at any size, because a retry would
 # start a slow review over inside the same wait),
-# the model pin (codex and muse expose no stable alias to name), and whether a
-# direct launch exists.
+# the model pin (codex and muse expose no stable alias to name), and whether
+# the direct launch takes over from a helper that ran (muse is launched directly
+# only where the helper is absent or predates it: a helper that knows muse and
+# returned no usable review has spent the one long attempt the wait allows).
 provider_setup() {
 	case "$PROVIDER" in
 	codex) BUDGET="--timeout 260" MODEL="" MANUAL=1 ;;
@@ -304,9 +310,19 @@ cmd_preflight() {
 # A numeric PID alone is never probed or signalled: it may have been reused. The
 # start time (field 22 of /proc/<pid>/stat) is read after stripping everything
 # through the final `) `, because the comm field may hold spaces and `)`.
+# Without /proc it is the digits of the start time `ps` prints, to the second
+# (the month's name is not among them, which a reused PID started at the same
+# second of the same day of another month would need to matter).
 
 peer_start_time() { # <pid>
 	local stat rest
+	if [ -z "$PEER_PROC_ROOT" ]; then
+		case "$(ps -o state= -p "$1" 2>/dev/null)" in '' | Z*) return 1 ;; esac
+		stat="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -cd 0-9)"
+		case "$stat" in '' | 0*) return 1 ;; esac
+		printf '%s\n' "$stat"
+		return 0
+	fi
 	stat="$(cat "$PEER_PROC_ROOT/$1/stat" 2>/dev/null)" || return 1
 	rest="${stat##*) }"
 	[ "$rest" != "$stat" ] || return 1
@@ -586,10 +602,11 @@ run_helper() { # returns 0 when it emitted a result, 1 when the direct launch mu
 		# usage error follows it with a synopsis that names every flag.
 		reason="$(grep -m 1 '^peer-review-run:' "$err" 2>/dev/null)" || reason="$(awk 'NF { l = $0 } END { print l }' "$err" 2>/dev/null)"
 		# A helper that predates this provider, or a flag of its launch, answers
-		# with a usage error and no result: the provider is unavailable for the
-		# run. Any other error is this call's own failure.
+		# with a usage error and no result: it started no review, so the direct
+		# launch takes over. Any other error is this call's own failure.
 		if [ "$MANUAL" = 0 ] && [ "$rc" = 64 ] && printf '%s\n' "$reason" | grep -Eq -- '--provider|--attempts'; then
-			emit unavailable "peer-review-run predates this launch: $reason"
+			R_FALLBACK="peer-review-run predates this launch: $reason"
+			return 1
 		else
 			emit failed "peer-review-run exited $rc with no result line${reason:+: $reason}"
 		fi
@@ -673,11 +690,15 @@ pid_file=$1
 proc_root=$2
 cd -- "$3" || exit 125
 shift 3
-stat=$(cat "$proc_root/$$/stat" 2>/dev/null) || exit 125
-rest=${stat##*) }
-[ "$rest" != "$stat" ] || exit 125
-start=$(set -- $rest; [ "$#" -ge 20 ] || exit 1; shift 19; printf "%s" "$1") || exit 125
-case $start in ""|0|*[!0-9]*) exit 125 ;; esac
+if [ -n "$proc_root" ]; then
+	stat=$(cat "$proc_root/$$/stat" 2>/dev/null) || exit 125
+	rest=${stat##*) }
+	[ "$rest" != "$stat" ] || exit 125
+	start=$(set -- $rest; [ "$#" -ge 20 ] || exit 1; shift 19; printf "%s" "$1") || exit 125
+else
+	start=$(LC_ALL=C ps -o lstart= -p "$$" 2>/dev/null | tr -cd 0-9)
+fi
+case $start in ""|0*|*[!0-9]*) exit 125 ;; esac
 printf "%s %s\n" "$$" "$start" > "$pid_file" || exit 125
 exec "$@"
 '
@@ -705,6 +726,16 @@ launch_manual() { # <attempt>
 			claude -p --model "$MODEL" --effort "$EFFORT" --safe-mode --tools "Read,Glob,Grep" \
 			--disallowedTools "mcp__*" --add-dir "$ADIR" --output-format json \
 			<"$prompt" >"$dir/peer-review.out" 2>"$dir/peer-review.stderr" &
+		;;
+	muse)
+		# As `peer-review-run` launches it: no file-writing tools, nobody to
+		# approve a tool call, the user's other harnesses' rules kept out, and
+		# the workspace left untrusted so the reviewed tree cannot steer its
+		# reviewer. Without --json its stdout is the final answer alone.
+		nohup sh -c "$LAUNCH_WRAPPER" peer-launch "$dir/peer-review.pid" "$PEER_PROC_ROOT" "$WORKTREE" \
+			muse exec --prompt-file "$prompt" --disable-write --approval-mode never \
+			--no-foreign-personal-context --disable-web-tools --reasoning-effort "$EFFORT" \
+			</dev/null >"$dir/peer-review.out" 2>"$dir/peer-review.stderr" &
 		;;
 	esac
 	child=$!
@@ -760,7 +791,7 @@ classify_dead() { # <attempt dir> <timed out: 0|1>
 	diag="$dir/diagnostic.txt"
 	tail -n 20 "$err" 2>/dev/null | grep -Ei -- "$ERROR_LINE_RE" >"$diag" || :
 	case "$PROVIDER" in
-	codex) text="$out" ;;
+	codex | muse) text="$out" ;;
 	claude)
 		if [ -s "$out" ]; then
 			if jq -e 'type == "object" and .type == "result"' "$out" >/dev/null 2>&1; then
@@ -830,11 +861,8 @@ cmd_run() {
 	elif command -v peer-review-run >/dev/null 2>&1; then
 		[ "$PROVIDER" = codex ] || die "jq is required to read the $PROVIDER result"
 		R_FALLBACK="$JQ_ABSENT"
-	elif [ "$MANUAL" = 1 ]; then
-		R_FALLBACK="$HELPER_ABSENT"
 	else
-		emit unavailable "$HELPER_ABSENT"
-		return 0
+		R_FALLBACK="$HELPER_ABSENT"
 	fi
 	if [ "$PROVIDER" = claude ]; then
 		command -v jq >/dev/null 2>&1 || die "jq is required to read the claude result"

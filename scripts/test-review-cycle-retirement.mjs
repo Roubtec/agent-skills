@@ -2236,11 +2236,11 @@ for (const name of WORKFLOWS) {
     // Which budget each provider's helper call gets, and what a helper too old
     // for a provider comes back as, are the script's: test-review-cycle-peer.sh.
     check(
-      "a provider with no direct launch gets none: nothing to collect, no fallback reason, and a missing or too-old helper is unavailable",
-      !/outcome=launched/.test(musePrompt) && !/review-cycle-peer collect/.test(musePrompt) && !/fallback_reason/.test(musePrompt) &&
-        /5\. This provider has no direct launch, so the script never answers `launched` and `fallbackReason` stays empty: a missing helper, or one too old for this provider, comes back `unavailable`/.test(musePrompt) &&
-        /5\. If the answer is `outcome=launched`/.test(codexPrompt) && /review-cycle-peer collect/.test(codexPrompt),
-      "helper-only stage shape",
+      "every provider's stage collects a direct launch: a missing or too-old helper hands the round to it, with its fallback reason",
+      [musePrompt, codexPrompt].every((p) =>
+        /5\. If the answer is `outcome=launched`, the script started the provider directly, because the helper is absent/.test(p) &&
+        /review-cycle-peer collect/.test(p) && /fallback_reason/.test(p)),
+      "direct-launch stage shape",
     );
     check(
       "the Muse stage leaves contributor mode as saved and pins no model",
