@@ -252,8 +252,10 @@ provider_setup() {
 
 # The same signals `peer-review-run` classifies as an unavailable peer, applied
 # only to what the provider itself reported as an error, never to the transcript
-# it echoes on stderr.
-ERROR_LINE_RE='^[^[:alnum:]]*(error|fatal|panic)|: not found$|argument list too long'
+# it echoes on stderr. Muse's own failures carry no error word: a run that fails
+# starts its line `agent loop failed`, and one with no login `missing <vendor>
+# credentials`.
+ERROR_LINE_RE='^[^[:alnum:]]*(error|fatal|panic)|: not found$|argument list too long|^agent loop failed|^missing [a-z]+ credentials'
 UNAVAILABLE_RE='not (logged|signed) ?in|missing [a-z]+ credentials|please (run )?[^ ]*login|log ?in (again|required)|re-?authenticate|unauthorized|(^|[^0-9])401([^0-9]|$)|(^|[^0-9])429([^0-9]|$)|usage limit|rate.?limit|too many requests|quota (exceeded|exhausted|reached)|(credits?|usage|balance) (exhausted|exceeded|depleted)|insufficient (quota|credit)'
 
 # --- preflight ---------------------------------------------------------------

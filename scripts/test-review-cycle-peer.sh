@@ -272,11 +272,20 @@ n=$(($(cat "$STEER/muse.count" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$STEER/muse.count"
 for a in "$@"; do printf '%s\n--ARG--\n' "$a"; done >"$STEER/muse.args.$n"
 { pwd; readlink /proc/$$/fd/0; } >"$STEER/muse.env.$n"
-echo "muse: warning: the workspace is untrusted" >&2
-case "$(cat "$STEER/muse.mode" 2>/dev/null || echo pass)" in
+mode="$(cat "$STEER/muse.mode" 2>/dev/null || echo pass)"
+# What it says on stderr is what Muse 1.4.25 says, the paths and the request id
+# aside: with no login that is one line and nothing else.
+if [ "$mode" = auth ]; then
+	echo "missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json" >&2
+	exit 1
+fi
+echo "muse: workspace root: $(pwd) (cwd default)" >&2
+echo "muse: Agent delegation: auto unavailable: workspace is untrusted." >&2
+echo "muse: warning: project MCP servers from .mcp.json, if any, are not loaded because the workspace is untrusted; restart with --trust-workspace to load them" >&2
+case "$mode" in
 pass) cat "$STEER/muse.review" ;;
-auth)
-	echo "error: not logged in; run muse login" >&2
+refused)
+	echo "agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]" >&2
 	exit 1
 	;;
 hang) exec sleep 300 ;;
@@ -756,7 +765,14 @@ fresh
 echo auth >"$STEER/muse.mode"
 peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" >/dev/null
 OUT="$(peer collect --artifact-dir "$A")"
-is "5: a muse that is logged out is unavailable, and its one attempt is not repeated" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" "0|outcome=unavailable|error: not logged in; run muse login|1"
+is "5: a muse that is logged out is unavailable, in Muse's own words, and its one attempt is not repeated" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" \
+	"0|outcome=unavailable|missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json|1"
+fresh
+echo refused >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a muse run that fails is failed, in Muse's own words and not those of the notices before them" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" \
+	"0|outcome=failed|agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]|1"
 fresh
 echo hang >"$STEER/muse.mode"
 peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline 1 >/dev/null
