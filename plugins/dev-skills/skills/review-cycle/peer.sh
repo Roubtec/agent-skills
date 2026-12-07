@@ -72,10 +72,12 @@
 #            review file, codex and claude are launched directly, detached,
 #            and `run` answers `outcome=launched` at once; muse is launched so
 #            only where the helper is absent from PATH or predates it, as one
-#            attempt of twice --deadline. A launch that
-#            fails its identity handoff started no provider: it answers
-#            `failed` and exits 0. A launch that cannot be recorded is stopped
-#            again before `run` answers.
+#            attempt of twice --deadline that names the model this script
+#            holds as MUSE_MODEL: stronger than Muse's default, and in some
+#            plans only.
+#            A launch that fails its identity handoff started no provider: it
+#            answers `failed` and exits 0. A launch that cannot be recorded is
+#            stopped again before `run` answers.
 #
 # collect    After `outcome=launched`: wait up to --wait seconds (default 520)
 #            for the detached provider. `outcome=pending` means it is still
@@ -86,9 +88,14 @@
 #            more), each signal sent only to a PID whose start time
 #            still matches the one recorded at launch. On a short budget a
 #            timeout or a crash is retried once, in a fresh attempt directory,
-#            only after the first provider is confirmed dead. A detached provider leaves no exit
-#            status, so a crash is one that left an error line on stderr; one
-#            that left nothing at all is `forfeited` with `empty output`.
+#            only after the first provider is confirmed dead. A first muse
+#            attempt that ended by itself, with Muse's refusal of the model it
+#            named on stderr, is followed in the same way and on either
+#            budget by one attempt that names no model, so Muse's default
+#            reviews. Nothing follows a second attempt. A detached provider
+#            leaves no exit status, so a crash is one that left an error line
+#            on stderr; one that left nothing at all is `forfeited` with
+#            `empty output`.
 #            Only that one PID is ever signalled and proved dead: no process
 #            group, no supervisor, and no promise about its descendants.
 #
@@ -113,7 +120,9 @@
 # line break or tab in it written as a space), `provider=`, `path=helper` or
 # `path=manual`, and where they apply `fallback_reason=`, `attempt=`,
 # `review_file=` (the peer's full review as plain text, for passed/issues),
-# `model=`, `effort=`, `strength_pin=held|differs`, `evidence=proved|unproved`,
+# `model=` (on the direct launch, the model the answering attempt named: no
+# such line where it named none), `effort=`, `strength_pin=held|differs`,
+# `evidence=proved|unproved`,
 # `budget=short|long`, `prompt_bytes=`, `diff_bytes=`, `basis=stated|unstated` (on `passed`
 # only: whether the review carries a `CHECKED:` line saying what it looked at;
 # the outcome is `passed` either way), `round=`, `pid=`, `prompt_file=` and, on
@@ -167,6 +176,13 @@ PROOF_ABSENT='diff evidence unreadable or proof absent'
 # verdict this script cannot read is a disagreement with the helper, not a sign
 # of a struggling provider.
 RESTATE_UNREAD='helper result reported a restated verdict that no readable restateFile carries'
+# The one model a direct muse launch names. Asked for on a plan without it, or
+# once Muse has retired the id, Muse refuses within seconds in the words of
+# MODEL_REFUSED and the next attempt names no model, so an id gone stale here
+# costs those seconds and never the review; a second id to fall back on would
+# be a second one to go stale.
+MUSE_MODEL=muse-wonder-full-1.0
+MODEL_REFUSED='does not exist or you lack access'
 # Empty where this system has no /proc: identity is then read from `ps`.
 PEER_PROC_ROOT=/proc
 [ -r /proc/self/stat ] || PEER_PROC_ROOT=""
@@ -194,6 +210,8 @@ PROVIDER="" WORKTREE="" ADIR="" AROOT="" FACTS="" PROMPT_SRC="" EVIDENCE_BASE=""
 DEADLINE="$DEADLINE_DEFAULT" WAIT="$WAIT_DEFAULT" BUDGET_ARG=auto ROUND="" RECORD=""
 R_PATH="" R_FALLBACK="" R_ATTEMPT="" R_REVIEW="" R_MODEL="" R_EFFORT="" R_PIN="" R_EVIDENCE="" R_PID="" R_TEARDOWN=""
 R_BUDGET="" R_BYTES="" R_DIFF="" R_BASIS=""
+# The model the current direct muse attempt names; empty where it names none.
+ASKED_MODEL=""
 
 emit_lines() { # <outcome> <reason>
 	printf 'outcome=%s\n' "$1"
@@ -678,6 +696,7 @@ state_put() { # <attempt> <launched at>
 		printf 'prompt_bytes=%s\n' "$R_BYTES"
 		printf 'diff_bytes=%s\n' "$R_DIFF"
 		printf 'round=%s\n' "$ROUND"
+		printf 'model=%s\n' "$ASKED_MODEL"
 	} >"$ADIR/manual.state.new" && mv -f "$ADIR/manual.state.new" "$ADIR/manual.state"
 }
 
@@ -735,7 +754,7 @@ launch_manual() { # <attempt>
 		# the workspace left untrusted so the reviewed tree cannot steer its
 		# reviewer. Without --json its stdout is the final answer alone.
 		nohup sh -c "$LAUNCH_WRAPPER" peer-launch "$dir/peer-review.pid" "$PEER_PROC_ROOT" "$WORKTREE" \
-			muse exec --prompt-file "$prompt" --disable-write --approval-mode never \
+			muse exec --prompt-file "$prompt" ${ASKED_MODEL:+--model "$ASKED_MODEL"} --disable-write --approval-mode never \
 			--no-foreign-personal-context --disable-web-tools --reasoning-effort "$EFFORT" \
 			</dev/null >"$dir/peer-review.out" 2>"$dir/peer-review.stderr" &
 		;;
@@ -869,6 +888,7 @@ cmd_run() {
 	if [ "$PROVIDER" = claude ]; then
 		command -v jq >/dev/null 2>&1 || die "jq is required to read the claude result"
 	fi
+	[ "$PROVIDER" != muse ] || ASKED_MODEL="$MUSE_MODEL"
 	start_manual 1
 }
 
@@ -884,12 +904,12 @@ cmd_collect() {
 	PROVIDER="$(state_get provider)" DEADLINE="$(state_get deadline)" WORKTREE="$(state_get worktree)"
 	R_FALLBACK="$(state_get fallback_reason)" R_PATH=manual
 	R_BUDGET="$(state_get budget)" R_BYTES="$(state_get prompt_bytes)" R_DIFF="$(state_get diff_bytes)" ROUND="$(state_get round)"
-	EFFORT="$(state_get effort)"
+	EFFORT="$(state_get effort)" ASKED_MODEL="$(state_get model)"
 	[ -n "$EFFORT" ] || EFFORT=medium
 	provider_setup
 	is_count "$DEADLINE" || die "$ADIR/manual.state is damaged"
 	RECORD="$ADIR/peer.record"
-	local attempt launched_at dir pid_file now waited_until timed rc
+	local attempt launched_at dir pid_file now waited_until timed again rc
 	waited_until=$(($(date +%s) + WAIT))
 	while :; do
 		attempt="$(state_get attempt)" launched_at="$(state_get launched_at)"
@@ -912,23 +932,31 @@ cmd_collect() {
 			fi
 		fi
 		classify_dead "$dir" "$timed"
-		case "$C_OUTCOME" in
-		timeout | failed)
-			if [ "$attempt" = 1 ] && [ "$R_BUDGET" != long ]; then
-				launch_manual 2
-				rc=$?
-				if [ "$rc" = 0 ]; then continue; fi
-				R_ATTEMPT=2
-				if [ "$rc" = 3 ]; then emit_survivor "$R_PID" "survived TERM and KILL after $LAUNCH_SURVIVED"; fi
-				C_OUTCOME=failed C_REASON="$LAUNCH_ERROR"
+		# The refusal is read from the error lines themselves and not from what
+		# they were classified as: the request id Muse ends its line with can
+		# hold a `401` or a `429`, which reads as `unavailable`.
+		again=0
+		if [ "$attempt" = 1 ] && [ -z "$C_REVIEW" ]; then
+			if [ "$timed" = 0 ] && [ -n "$ASKED_MODEL" ] && grep -Fq -- "$MODEL_REFUSED" "$dir/diagnostic.txt" 2>/dev/null; then
+				ASKED_MODEL="" again=1
+			elif [ "$R_BUDGET" != long ]; then
+				case "$C_OUTCOME" in timeout | failed) again=1 ;; esac
 			fi
-			;;
-		esac
+		fi
+		if [ "$again" = 1 ]; then
+			launch_manual 2
+			rc=$?
+			if [ "$rc" = 0 ]; then continue; fi
+			R_ATTEMPT=2
+			if [ "$rc" = 3 ]; then emit_survivor "$R_PID" "survived TERM and KILL after $LAUNCH_SURVIVED"; fi
+			C_OUTCOME=failed C_REASON="$LAUNCH_ERROR"
+		fi
 		break
 	done
 	case "$C_OUTCOME" in
 	passed | issues)
 		[ "$PROVIDER" != claude ] || R_MODEL="$MODEL"
+		[ -z "$ASKED_MODEL" ] || R_MODEL="$ASKED_MODEL"
 		R_EFFORT="$EFFORT"
 		emit_verdict "$C_OUTCOME" '' "$C_REVIEW" >"$ADIR/manual.result.new"
 		;;

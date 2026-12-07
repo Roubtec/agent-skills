@@ -273,8 +273,17 @@ echo "$n" >"$STEER/muse.count"
 for a in "$@"; do printf '%s\n--ARG--\n' "$a"; done >"$STEER/muse.args.$n"
 { pwd; readlink /proc/$$/fd/0; } >"$STEER/muse.env.$n"
 mode="$(cat "$STEER/muse.mode" 2>/dev/null || echo pass)"
+model="" prev=""
+for a in "$@"; do
+	[ "$prev" != --model ] || model="$a"
+	prev="$a"
+done
 # What it says on stderr is what Muse 1.4.25 says, the paths and the request id
-# aside: with no login that is one line and nothing else.
+# aside: with no login that is one line and nothing else, and a model it will
+# not serve is refused by name, the default's where none was asked for.
+refuse() {
+	echo "agent loop failed: model failed: model \`${model:-muse-wonder-1.0}\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]" >&2
+}
 if [ "$mode" = auth ]; then
 	echo "missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json" >&2
 	exit 1
@@ -285,8 +294,19 @@ echo "muse: warning: project MCP servers from .mcp.json, if any, are not loaded 
 case "$mode" in
 pass) cat "$STEER/muse.review" ;;
 refused)
-	echo "agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]" >&2
+	refuse
 	exit 1
+	;;
+refused-named)
+	if [ -n "$model" ]; then
+		refuse
+		exit 1
+	fi
+	cat "$STEER/muse.review"
+	;;
+refused-hang)
+	refuse
+	exec sleep 300
 	;;
 hang) exec sleep 300 ;;
 esac
@@ -305,6 +325,8 @@ fresh() { # a clean steering directory and a new artifact directory in $A
 	cp "$STEER/helper.review" "$STEER/codex.review"
 	cp "$STEER/helper.review" "$STEER/muse.review"
 }
+MUSE_FULL=muse-wonder-full-1.0
+MUSE_FLAGS="--disable-write --approval-mode never --no-foreign-personal-context --disable-web-tools --reasoning-effort medium"
 args_of() { # <stub> <call number>: the logged arguments, one per line, the prompt replaced
 	awk -v RS='\n--ARG--\n' '{ if ($0 ~ /\n/) print "<PROMPT>"; else print }' "$STEER/$1.args.$2" | tr '\n' ' '
 }
@@ -755,10 +777,11 @@ BIN="$NOHELPER"
 OUT="$(peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
 is "5: muse without the helper is launched directly, as one long attempt" "$?|$(first)|$(val path)|$(val budget)|$(val fallback_reason)" "0|outcome=launched|manual|long|peer-review-run absent from PATH"
 OUT="$(peer collect --artifact-dir "$A")"
-is "5: ...and collect reads its pass from its stdout" "$?|$(first)|$(val review_file)|$(val effort)" "0|outcome=passed|$A/manual-attempt-1/peer-review.out|medium"
-lacks "5: ...naming no model" "$OUT" "model="
-is "5: muse is launched without write tools or approvals, untrusted, with the prompt as a file" "$(args_of muse 1)" \
-	"exec --prompt-file $A/peer-review.prompt --disable-write --approval-mode never --no-foreign-personal-context --disable-web-tools --reasoning-effort medium "
+is "5: ...and collect reads its pass from its stdout, naming the model that attempt asked for" "$?|$(first)|$(val review_file)|$(val effort)|$(val model)|$(val attempt)|$(cat "$STEER/muse.count")" \
+	"0|outcome=passed|$A/manual-attempt-1/peer-review.out|medium|$MUSE_FULL|1|1"
+is "5: muse is launched on its stronger model, without write tools or approvals, untrusted, with the prompt as a file" "$(args_of muse 1)" \
+	"exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
+is "5: ...an id the script holds in one place, so that only one can go stale" "$(grep -o -F -- "$MUSE_FULL" "$HELPER" | wc -l | tr -d ' ')" 1
 is "5: ...standing in the worktree with stdin closed" "$(tr '\n' '|' <"$STEER/muse.env.1")" "$REPO|/dev/null|"
 has "5: its stderr is kept apart from the review" "$(cat "$A/manual-attempt-1/peer-review.stderr")" "the workspace is untrusted"
 fresh
@@ -768,11 +791,36 @@ OUT="$(peer collect --artifact-dir "$A")"
 is "5: a muse that is logged out is unavailable, in Muse's own words, and its one attempt is not repeated" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" \
 	"0|outcome=unavailable|missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json|1"
 fresh
-echo refused >"$STEER/muse.mode"
+echo refused-named >"$STEER/muse.mode"
 peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" >/dev/null
 OUT="$(peer collect --artifact-dir "$A")"
-is "5: a muse run that fails is failed, in Muse's own words and not those of the notices before them" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" \
-	"0|outcome=failed|agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]|1"
+is "5: a muse that refuses the stronger model is asked once more, on the long budget too, and that attempt's pass is the answer" "$?|$(first)|$(val attempt)|$(val review_file)|$(val budget)|$(cat "$STEER/muse.count")" \
+	"0|outcome=passed|2|$A/manual-attempt-2/peer-review.out|long|2"
+lacks "5: ...which names no model, as that attempt named none" "$OUT" "model="
+is "5: ...the first launch having named the stronger model" "$(args_of muse 1)" "exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
+is "5: ...and the second none, and nothing else differing" "$(args_of muse 2)" "exec --prompt-file $A/peer-review.prompt $MUSE_FLAGS "
+is "5: ...after the line Muse refuses a model with, and nothing on stdout" "$(tail -n 1 "$A/manual-attempt-1/peer-review.stderr")|$(wc -c <"$A/manual-attempt-1/peer-review.out" | tr -d ' ')" \
+	"agent loop failed: model failed: model \`$MUSE_FULL\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]|0"
+is "5: a second collect repeats that answer without a third launch" "$(peer collect --artifact-dir "$A" | head -n 1)|$(cat "$STEER/muse.count")" "outcome=passed|2"
+fresh
+echo refused >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --budget short >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a muse that refuses its default too is failed, in Muse's own words and not those of the notices before them, with no third launch on a short budget either" "$?|$(first)|$(val attempt)|$(val reason)|$(cat "$STEER/muse.count")" \
+	"0|outcome=failed|2|agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]|2"
+is "5: ...its second launch being the one that names no model, not a retry of the first" "$(args_of muse 2)" "exec --prompt-file $A/peer-review.prompt $MUSE_FLAGS "
+lacks "5: ...and no model is reported for a review that never came" "$OUT" "model="
+fresh
+echo refused-hang >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline 1 >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a refusal on the stderr of a muse that had to be stopped at its deadline starts nothing: a timeout" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" "0|outcome=timeout|no verdict within 2 seconds|1"
+fresh
+echo hang >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --budget short --deadline 1 >/dev/null
+OUT="$(peer collect --artifact-dir "$A" --wait 60)"
+is "5: an ordinary retry, on a forced short budget, names the model its first attempt named" "$(first)|$(val attempt)|$(args_of muse 2)" \
+	"outcome=timeout|2|exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
 fresh
 echo hang >"$STEER/muse.mode"
 peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline 1 >/dev/null
