@@ -1271,8 +1271,9 @@ const CYCLE_PEER_PROVIDERS = [
 // `strength` and `fallbackReason` are notes, not control flow: the first is
 // the model and effort the script reports for the round (the helper result's,
 // or on the direct launch the launch's own pin), the second the one-line
-// reason a round took the direct launch (helper absent, its result unreadable
-// without jq, or a passed/issues result with no usable `reviewFile`). Neither is required, and neither
+// reason a round took the direct launch (helper absent or older than the
+// provider, its result unreadable without jq, or a passed/issues result with
+// no usable `reviewFile`). Neither is required, and neither
 // decides anything — in particular a reported `model: null` is a strength note
 // and never a fallback trigger.
 //
@@ -1305,7 +1306,7 @@ const CYCLE_PEER_SCHEMA = {
     strength: { type: "string", description: "The round's strength note: `model=<model> effort=<effort>` exactly as the script's `model` and `effort` lines report them (a null written as `null`). On the helper path that is what the helper result reports; on the direct launch it is what the launch pinned, `effort=<effort>` alone where it named no model. Empty where the answer carries neither line." },
     basis: { type: "string", description: "The script's `basis` line on a passed review: `stated` where the review carries a `CHECKED:` line saying what it looked at, `unstated` where it does not. Empty on every other outcome. A note for the round's record; it never changes the outcome." },
     budget: { type: "string", description: "The attempt budget the script applied and the sizes it chose it from: `budget=<short|long> prompt_bytes=<n> diff_bytes=<n>` exactly as its lines report them, a missing line left out. Empty where the answer has no `budget` line. A note a `timeout` is read against; it decides nothing." },
-    fallbackReason: { type: "string", description: "Empty on the helper path. When this round took the direct launch, the script's one-line reason: the helper was absent from PATH, its result could not be read, or its passed/issues result carried no usable `reviewFile`." },
+    fallbackReason: { type: "string", description: "Empty on the helper path. When this round took the direct launch, the script's one-line reason: the helper was absent from PATH or predates the provider, its result could not be read, or its passed/issues result carried no usable `reviewFile`." },
     reason: { type: "string", description: "The provider/helper reason verbatim; distinguishes empty/garbled forfeitures for the adaptive throttle. Always emit it: an empty string where the outcome carries no reason, never an omitted field." },
     teardownFailure: { type: "boolean", description: "The ONE result that is not non-blocking: true ONLY when a provider process this stage launched could not be proven dead after the bounded TERM/KILL sequence. The cycle stops on it for operator intervention. False on every ordinary path, including this stage's own failures." },
   },
