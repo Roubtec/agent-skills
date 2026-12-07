@@ -92,7 +92,7 @@
  * costs the round at most its own stage — the round waits for the slowest
  * one, not their sum — and never its verdict. A stage's review launch is
  * bounded by the `peer-review-run` timeout (by the direct launch's own deadline,
- * where a provider has one and takes it); the cheap preflight before it and any wait
+ * where the provider is launched directly); the cheap preflight before it and any wait
  * in the throttle's queue sit outside that bound. An `unavailable` provider is
  * not asked again for the rest of the run. A provider marked
  * `quietWhenAbsent` (muse: most containers do not carry it) is dropped without
