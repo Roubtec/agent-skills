@@ -215,6 +215,10 @@ transcript)
 	printf '%s\n' "+  return 401 if unauthorized" "+  // rate limit the caller" >&2
 	exit 0
 	;;
+status)
+	echo "error: unexpected status 429" >&2
+	exit 1
+	;;
 old-error)
 	echo "error: a hiccup the provider recovered from" >&2
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "progress $i" >&2; done
@@ -282,7 +286,7 @@ done
 # aside: with no login that is one line and nothing else, and a model it will
 # not serve is refused by name, the default's where none was asked for.
 refuse() {
-	echo "agent loop failed: model failed: model \`${model:-muse-wonder-1.0}\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]" >&2
+	echo "agent loop failed: model failed: model \`${model:-muse-wonder-1.0}\` does not exist or you lack access [request_id=$MUSE_REQUEST_ID]" >&2
 }
 if [ "$mode" = auth ]; then
 	echo "missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json" >&2
@@ -326,6 +330,10 @@ fresh() { # a clean steering directory and a new artifact directory in $A
 	cp "$STEER/helper.review" "$STEER/muse.review"
 }
 MUSE_FULL=muse-wonder-full-1.0
+# What the muse stub ends a failure line with: a v4 UUID, as Muse's request id
+# is, picked for the `429` and the `401` in it, which are an id's digits and no
+# status.
+export MUSE_REQUEST_ID=3a429ec9-3693-401c-905b-847fd07405a4
 MUSE_FLAGS="--disable-write --approval-mode never --no-foreign-personal-context --disable-web-tools --reasoning-effort medium"
 args_of() { # <stub> <call number>: the logged arguments, one per line, the prompt replaced
 	awk -v RS='\n--ARG--\n' '{ if ($0 ~ /\n/) print "<PROMPT>"; else print }' "$STEER/$1.args.$2" | tr '\n' ' '
@@ -800,16 +808,17 @@ lacks "5: ...which names no model, as that attempt named none" "$OUT" "model="
 is "5: ...the first launch having named the stronger model" "$(args_of muse 1)" "exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
 is "5: ...and the second none, and nothing else differing" "$(args_of muse 2)" "exec --prompt-file $A/peer-review.prompt $MUSE_FLAGS "
 is "5: ...after the line Muse refuses a model with, and nothing on stdout" "$(tail -n 1 "$A/manual-attempt-1/peer-review.stderr")|$(wc -c <"$A/manual-attempt-1/peer-review.out" | tr -d ' ')" \
-	"agent loop failed: model failed: model \`$MUSE_FULL\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]|0"
+	"agent loop failed: model failed: model \`$MUSE_FULL\` does not exist or you lack access [request_id=$MUSE_REQUEST_ID]|0"
 is "5: a second collect repeats that answer without a third launch" "$(peer collect --artifact-dir "$A" | head -n 1)|$(cat "$STEER/muse.count")" "outcome=passed|2"
 fresh
 echo refused >"$STEER/muse.mode"
 peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --budget short >/dev/null
 OUT="$(peer collect --artifact-dir "$A")"
 is "5: a muse that refuses its default too is failed, in Muse's own words and not those of the notices before them, with no third launch on a short budget either" "$?|$(first)|$(val attempt)|$(val reason)|$(cat "$STEER/muse.count")" \
-	"0|outcome=failed|2|agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=00000000-0000-4000-8000-000000000000]|2"
+	"0|outcome=failed|2|agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=$MUSE_REQUEST_ID]|2"
 is "5: ...its second launch being the one that names no model, not a retry of the first" "$(args_of muse 2)" "exec --prompt-file $A/peer-review.prompt $MUSE_FLAGS "
 lacks "5: ...and no model is reported for a review that never came" "$OUT" "model="
+is "5: ...nor is the 401 or the 429 in its request id read as a status, which would have made it unavailable" "$(first)" "outcome=failed"
 fresh
 echo refused-hang >"$STEER/muse.mode"
 peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline 1 >/dev/null
@@ -979,6 +988,7 @@ manual_case "whitespace alone is empty output too" blank "" "outcome=forfeited" 
 manual_case "prose with no verdict line is forfeited as garbled output" garbled "" "outcome=forfeited" "garbled output" 1
 lacks "6: ...and offers no review" "$OUT" "review_file="
 manual_case "a login failure is unavailable, with the provider's words, and is not retried" auth "" "outcome=unavailable" "ERROR: You are not logged in. Run codex login." 1
+manual_case "so is a 429 that no letter or digit touches" status "" "outcome=unavailable" "error: unexpected status 429" 1
 manual_case "a crash is told by the first error line of the stderr tail, not its last line" crash-then-noise "" "outcome=failed" "ERROR: stream error" 2
 manual_case "an auth word in the transcript a provider echoes is not the provider's own error" transcript "" "outcome=forfeited" "empty output" 1
 manual_case "a provider that dies without a word left no status to read: empty output, no retry" die "" "outcome=forfeited" "empty output" 1

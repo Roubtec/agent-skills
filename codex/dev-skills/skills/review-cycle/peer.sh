@@ -268,13 +268,16 @@ provider_setup() {
 	esac
 }
 
-# The same signals `peer-review-run` classifies as an unavailable peer, applied
-# only to what the provider itself reported as an error, never to the transcript
-# it echoes on stderr. Muse's own failures carry no error word: a run that fails
-# starts its line `agent loop failed`, and one with no login `missing <vendor>
-# credentials`.
+# The signals `peer-review-run` classifies as an unavailable peer, applied only
+# to what the provider itself reported as an error, never to the transcript it
+# echoes on stderr. One is narrower here: a `401` or a `429` is a status only
+# where no letter or digit touches it, because Muse ends a failure line with a
+# request id, and a status read out of that id's hex would drop the peer for
+# the rest of the run over an ordinary failure. Muse's own failures carry no
+# error word: a run that fails starts its line `agent loop failed`, and one
+# with no login `missing <vendor> credentials`.
 ERROR_LINE_RE='^[^[:alnum:]]*(error|fatal|panic)|: not found$|argument list too long|^agent loop failed|^missing [a-z]+ credentials'
-UNAVAILABLE_RE='not (logged|signed) ?in|missing [a-z]+ credentials|please (run )?[^ ]*login|log ?in (again|required)|re-?authenticate|unauthorized|(^|[^0-9])401([^0-9]|$)|(^|[^0-9])429([^0-9]|$)|usage limit|rate.?limit|too many requests|quota (exceeded|exhausted|reached)|(credits?|usage|balance) (exhausted|exceeded|depleted)|insufficient (quota|credit)'
+UNAVAILABLE_RE='not (logged|signed) ?in|missing [a-z]+ credentials|please (run )?[^ ]*login|log ?in (again|required)|re-?authenticate|unauthorized|(^|[^[:alnum:]])401([^[:alnum:]]|$)|(^|[^[:alnum:]])429([^[:alnum:]]|$)|usage limit|rate.?limit|too many requests|quota (exceeded|exhausted|reached)|(credits?|usage|balance) (exhausted|exceeded|depleted)|insufficient (quota|credit)'
 
 # --- preflight ---------------------------------------------------------------
 
@@ -932,9 +935,6 @@ cmd_collect() {
 			fi
 		fi
 		classify_dead "$dir" "$timed"
-		# The refusal is read from the error lines themselves and not from what
-		# they were classified as: the request id Muse ends its line with can
-		# hold a `401` or a `429`, which reads as `unavailable`.
 		again=0
 		if [ "$attempt" = 1 ] && [ -z "$C_REVIEW" ]; then
 			if [ "$timed" = 0 ] && [ -n "$ASKED_MODEL" ] && grep -Fq -- "$MODEL_REFUSED" "$dir/diagnostic.txt" 2>/dev/null; then
