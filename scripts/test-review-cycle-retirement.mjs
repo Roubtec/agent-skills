@@ -1738,9 +1738,9 @@ for (const name of WORKFLOWS) {
     );
     check(
       "a direct launch is collected through the script, which also supplies the reason it was taken",
-      /5\. If the answer is `outcome=launched`, the script started the provider directly, because the helper is absent, `jq` is not there to read its result, or its verdict named no usable review file: set `fallbackReason` to the `fallback_reason` value exactly/.test(renderedPeer) &&
+      /5\. If the answer is `outcome=launched`, the script started the provider directly: set `fallbackReason` to the `fallback_reason` value exactly, then run/.test(renderedPeer) &&
         /run `review-cycle-peer collect --artifact-dir "\$artifact_dir"`, with the `artifact_dir` value of that answer exactly, under the same wait, and again for as long as it answers `outcome=pending`/.test(renderedPeer) &&
-        /never probe or signal the provider yourself/.test(renderedPeer) &&
+        /The script owns that launch's deadline, any retry, and its teardown; never probe or signal the provider yourself/.test(renderedPeer) &&
         /On any other answer `fallbackReason` stays empty/.test(renderedPeer),
       "direct launch collection",
     );
@@ -2235,11 +2235,12 @@ for (const name of WORKFLOWS) {
     );
     // Which budget each provider's helper call gets, and what a helper too old
     // for a provider comes back as, are the script's: test-review-cycle-peer.sh.
+    const collectStepOf = (stagePrompt) => (stagePrompt.match(/^5\. .*$/m) || [""])[0];
     check(
-      "every provider's stage collects a direct launch: a missing or too-old helper hands the round to it, with its fallback reason",
-      [musePrompt, codexPrompt].every((p) =>
-        /5\. If the answer is `outcome=launched`, the script started the provider directly, because the helper is absent/.test(p) &&
-        /review-cycle-peer collect/.test(p) && /fallback_reason/.test(p)),
+      "every provider's stage collects a direct launch in the same words, which name no cause of their own: the script's fallback reason does",
+      /^5\. If the answer is `outcome=launched`, the script started the provider directly: set `fallbackReason` to the `fallback_reason` value exactly, then run `review-cycle-peer collect /.test(collectStepOf(musePrompt)) &&
+        collectStepOf(musePrompt) === collectStepOf(codexPrompt) &&
+        ![musePrompt, codexPrompt].some((p) => /because the helper is absent|its one retry|has no direct launch/.test(p)),
       "direct-launch stage shape",
     );
     check(
