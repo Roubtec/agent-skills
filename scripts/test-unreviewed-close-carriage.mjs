@@ -122,13 +122,13 @@ const CLOSE_OUT = { pass: 3, range: "aaaa..bbbb", edits: ["reworded a comment"],
 // which is exactly why a pass-1 failure a later clean pass superseded reaches
 // the maintainer through this list or not at all.
 const FLAKE_HISTORY = [{ pass: 1, note: "the round-tier run's only failure was the payments suite, which reproduces on the base; already queued as tasks/041-flaky-payments-suite.md, cited rather than re-filed" }];
+const RERAISED = [{ round: 2, provider: "codex", finding: "the sentence overstates the count", declined: "it states the budget" }];
 // The cycle's per-pass measurement log. It rides these carriers for a reason of
 // its own: the cycle REFUSES a measured-dirty packet with a message that points
 // the reader at this entry by name for the list of uncommitted paths, and these
 // carriers are what puts that entry beside the message the maintainer reads —
 // the batch Summary, and the failed-cycle return of the review-addressing run.
 // Dropped, the reading survives as a count and the list it promises is nowhere.
-const RERAISED = [{ round: 2, provider: "codex", finding: "the sentence overstates the count", declined: "it states the budget" }];
 const PACKET_CHECKS = [
   { pass: 1, measured: true, dirty: [], operation: "", detail: "clean and idle" },
   { pass: 2, measured: true, dirty: [" M src/app.ts", "?? notes.txt"], operation: "", detail: "two uncommitted paths" },

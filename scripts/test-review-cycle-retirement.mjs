@@ -2590,6 +2590,7 @@ for (const name of WORKFLOWS) {
     const standing = await drive({
       "peer:codex#1": issues(CLAIM),
       "peer:codex#2": issues(AGAIN),
+      "review#2": { ...OK, notes: "a remark" },
       "ground#2": repeat("G1", "D1"),
       "fix#3": disputeRemark,
       "peer:codex#3": issues(AGAIN),
