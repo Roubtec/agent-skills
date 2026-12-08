@@ -7213,7 +7213,7 @@ for (const mirror of ["plugins/dev-skills/skills", "codex/dev-skills/skills"]) {
     "each round's ending SHA is recorded from round one": /\*\*Record each round's ending SHA\.\*\*/,
   };
   const moved = {
-    "later-rounds.md": ["**Verbatim relay:** do not summarize, merge, or rewrite feedback.", "**Bound the claim instead of tightening it again.**", "**Two same-class findings make the structure the defect.**", "stop iterating, do not deliver or publish, and surface every outstanding finding set verbatim", "gets the **recorded prior-round SHA** as its base"],
+    "later-rounds.md": ["**Verbatim relay:** do not summarize, merge, or rewrite feedback.", "**A repeated decline gets one more hearing, not another round.**", "**Bound the claim instead of tightening it again.**", "**Two same-class findings make the structure the defect.**", "stop iterating, do not deliver or publish, and surface every outstanding finding set verbatim", "gets the **recorded prior-round SHA** as its base"],
     "open-questions.md": ["Record each question with: a stable `id` within the run", "That `id` must be one no earlier pass used.", "So the mark lands **pending**", "a retired one rides along marked"],
     "delegating-a-rebase.md": ["The prompt also spells out, as commands, the two ref writes the step makes", "**Stacked entries rebase parent-first, in topological order.**", "a no-op naming a moved tip, or naming none, is unevidenced and stops that caller's run", "never a SHA captured before the rebase, which is no longer reachable", "One entry's halt is one entry's"],
   };

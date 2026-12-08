@@ -2572,6 +2572,7 @@ function mergedCycle(before, after) {
     ...both("findingDispositions"),
     ...both("peerRounds"),
     ...both("discardedPeerFindings"),
+    ...both("reraisedDeclines"),
     ...both("flakeHistory"),
     ...both("packetChecks"),
     ...both("addedPaths"),

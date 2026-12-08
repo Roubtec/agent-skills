@@ -548,6 +548,7 @@ const CYCLE_GROUNDING_SCHEMA = {
         properties: {
           id: { type: "string", description: "The `id` of the finding checked, exactly as listed." },
           grounded: { type: "boolean", description: "False ONLY for a self-evidently false claim or a nonexistent file:line reference. When in doubt, true — discarding is the exception." },
+          repeatsDeclined: { type: "string", description: "Only where accepted declines are listed: the `id` of the ONE this finding repeats — the same claim about the same site, however it is argued this time — exactly as listed. Empty for a finding about anything the decline did not cover, and when in doubt." },
           why: { type: "string" },
         },
         required: ["id", "grounded"],
@@ -707,6 +708,11 @@ function cycleFindingsBlock(findings) {
       parts.push(`### Peer${provider ? ` (${provider})` : ""} findings\n\n${JSON.stringify(list, null, 2)}`);
     }
   }
+  if (Array.isArray(findings.reraised) && findings.reraised.length) {
+    // No `id`, on purpose: these carry their disposition already, so nothing
+    // here is owed one and coverage has nothing to check.
+    parts.push(`### Peer findings set aside — each REPEATS a finding a fixer pass declined and a passing reviewer accepted\n\nThey did not gate and carry no \`id\`. Read each beside the decline it answers. Fix one only where this restatement changes your view — a fix here buys a reviewer round like any other. Otherwise leave it with NO disposition: the accepted decline stands, and the cycle's result already records the disagreement for the maintainer. Declining it again would only buy a round to re-rule on what a reviewer has already accepted.\n\n${JSON.stringify(findings.reraised, null, 2)}`);
+  }
   return parts.length ? `\n## Findings to dispose (each given VERBATIM — reconcile overlap or conflict yourself)\n\nWhere two channels — the reviewer and a peer, or two peers — name the SAME fact and differ only in whether it gates, they agree on the substance and split on severity: dispose it on the merits and say which way, rather than re-litigating a fact neither disputes. Framing only — the gate is unchanged, and a grounded finding keeps its full force.\n\n${parts.join("\n\n")}\n` : "";
 }
 
@@ -745,7 +751,7 @@ function cycleDeviationsBlock(deviations) {
 function cycleFixPrompt(cycle, state) {
   const scope = cycle.scope || {};
   const roundIntro = state.confirming
-    ? `The fresh reviewer has PASSED this cycle. This is the FINAL CONFIRMATION PASS of the disposition rule: read the passing reports below and dispose anything in them still worth acting on (pass-notes, stray remarks) — \`fixed\`, \`declined\` (with reason), or \`escalated\`. If nothing needs acting on, return \`changed: false\` with an empty \`dispositions\` array; that ends the cycle. Anything you fix or dispute will go through another reviewer round.`
+    ? `The fresh reviewer has PASSED this cycle. This is the FINAL CONFIRMATION PASS of the disposition rule: read the passing reports below and dispose anything in them still worth acting on (pass-notes, stray remarks) — \`fixed\`, \`declined\` (with reason), or \`escalated\`. If nothing needs acting on, return \`changed: false\` with an empty \`dispositions\` array; that ends the cycle. A remark you leave alone takes NO disposition — it is not a finding, and listing it as \`declined\` asks for a round to rule on it. Anything you fix or dispute will go through another reviewer round.`
     : state.findings
       ? `This is fix-up round ${state.round}. Address the findings below: dispose EVERY one explicitly — \`fixed\`, \`declined\` (with a reason; the next fresh reviewer verifies declines), or \`escalated\` to an open question in the pinned format — echoing each finding's \`id\` as your disposition's \`findingId\`, exactly ONE disposition per finding (coverage is checked structurally; an uncovered or double-disposed finding comes back to the next pass and blocks the round). Never drop one silently, and never implement a fix you believe is wrong just to clear a finding. Two convergence heuristics apply once rounds start repeating themselves. If consecutive rounds each puncture a NARROWER residual of the same finding, the artifact is over-claiming rather than under-specified: "bound the claim honestly" — state the premises, name the residual outright, give the operator definite branches — is a legitimate COMPLETE \`fixed\` disposition, but only where the bounded claim is one the artifact actually keeps; weakening a criterion to dodge the finding is not bounding it. If TWO consecutive rounds land findings of the same CLASS in the same section, stop patching instances and ask whether the structure is the defect — the two observed triggers are a closed enumeration standing in for an open set (replace it with an exclusion rule) and a spec keeping several options open so every criterion must hold under all of them (lock one option) — and if you raise that threshold for a section under heavy churn, state in \`summary\` the number you raised it to.`
       : `This is round 1: carry out the assignment below.`;
@@ -1365,7 +1371,26 @@ Take the worktree-state readings and the independent commit-identity readings in
 Report only what YOU measured. You were given no account of what the pass did or claims, on purpose. If a reading cannot be taken at all — git will not run, the path is missing, it is not a checkout — return \`measured: false\` with whatever you have and say in \`detail\` which reading failed and why. Do not fail, and do not guess a clean answer: unknown is a usable result here and a wrong "clean" is not. Edit nothing.`;
 }
 
-function cycleGroundingPrompt(cycle, findings) {
+// A peer runs BESIDE the reviewer and never sees its verdict, so it can repeat
+// a finding the last pass declined in the very round whose reviewer accepts
+// that decline. Gating on the repeat would loop: the fixer declines again, the
+// next reviewer accepts again, the peer repeats again, a full round each time
+// until the fixer gives in or the cap stops the cycle undelivered. So the
+// spot-check — which already runs in exactly this state, reviewer passed and
+// peer findings alone gating — also says which findings are such repeats, and
+// the round decision sets those aside for the confirmation pass instead.
+function cycleDeclinedBlock(declined) {
+  if (!declined || !declined.length) return "";
+  return `
+## Declines a passing reviewer accepted
+
+A fixer pass DECLINED each finding below for the reason given, and a reviewer round that passed was shown the decline and accepted it. A peer never sees that verdict, so it may have raised a declined finding again. For each peer finding, also answer \`repeatsDeclined\`: the \`id\` below of the ONE decline it repeats — the SAME claim about the SAME site, however it is argued this time, including an argument that the decline's reason is wrong. A finding about anything the decline did not cover is NEW: leave \`repeatsDeclined\` empty, and when in doubt leave it empty. A repeat is not a discard — it stays \`grounded: true\`, does not gate this round, and is handed to the final fixer pass beside the decline it answers.
+
+${JSON.stringify(declined, null, 2)}
+`;
+}
+
+function cycleGroundingPrompt(cycle, findings, declined) {
   return `Cheap grounding spot-check, read-only. The fresh reviewer PASSED this round; only the peer findings below would gate it. For each, check that its \`file:line\` (or referenced site) exists in the worktree and that the claim is not self-evidently false. Do NOT re-review or judge severity — discard is only for nonexistent references and self-evidently false claims; when in doubt, \`grounded: true\`.
 
 ${cycleContract(cycle, "reviewer")}
@@ -1377,7 +1402,7 @@ ${CYCLE_FINISH_IN_TURN} ${CYCLE_NO_SELF_PEER}
 ## Findings
 
 ${JSON.stringify(findings, null, 2)}
-
+${cycleDeclinedBlock(declined)}
 Return a verdict per finding, naming it by its \`id\`: two findings may share a claim and differ only in where they point, and each is judged on its own. Edit nothing.`;
 }
 
@@ -1611,7 +1636,13 @@ function cycleUndisposedFindings(findings, fix, knownQuestionIds, retirableQuest
 //     plus teardownFailure on the one round that carried it — a provider the
 //     peer stage could not prove dead, which ends the cycle as an `error`
 //     rather than degrading to a non-blocking outcome), peerThrottle,
-//   discardedPeerFindings, outstanding, artifactDir,
+//   discardedPeerFindings,
+//   reraisedDeclines ({ round, provider, finding, declined } entries: a peer
+//     finding a PASSING round set aside because it repeats a finding the fixer
+//     declined and a reviewer accepted, with that decline's reason. A log of
+//     the disagreement for the maintainer, never a gate: each was handed to
+//     the confirmation pass, and `findingDispositions` says what came of it),
+//   outstanding, artifactDir,
 //   undisposed (present only where a passing round ENDED the cycle with no
 //     confirmation pass after it — under `light`, and on the last round the cap
 //     permits: that round's pass-notes, which no fixer pass considered),
@@ -1709,6 +1740,12 @@ async function runReviewCycle(cycle) {
   let pendingDeviationDrops = [];
   const peerRounds = [];
   const discardedPeerFindings = [];
+  const reraisedDeclines = [];
+  // The declines a set-aside repeat answered, kept for the rounds after it. A
+  // confirmation pass that leaves the repeat alone writes no new disposition,
+  // so without this a round bought by something ELSE that pass changed would
+  // see the next repeat as a fresh finding and gate on it after all.
+  const standingDeclines = [];
   const artifactDirAnomalies = [];
   let artifactDir = "";
   let packet = null;
@@ -1799,6 +1836,7 @@ async function runReviewCycle(cycle) {
       peerRounds,
       peerThrottle: cyclePeerThrottleSummary(peerThrottle),
       discardedPeerFindings,
+      reraisedDeclines,
       artifactDir,
       ...(artifactDirAnomalies.length ? { artifactDirAnomalies } : {}),
       ...(extra || {}),
@@ -2315,6 +2353,7 @@ async function runReviewCycle(cycle) {
     // script's rather than a field a finding volunteered.
     let peerGating = peers.flatMap(({ provider, peer }) =>
       peer.outcome === "issues" ? peer.findings.map((f) => ({ ...f, provider: provider.id })) : []);
+    const peerRepeats = new Map(); // finding -> the accepted decline it repeats
     if (review.pass && peerGating.length) {
       // Grounding spot-check — only when the reviewer passed and peer findings
       // alone would gate. Discard is the one path a finding leaves the cycle
@@ -2324,7 +2363,23 @@ async function runReviewCycle(cycle) {
       // two sites, may word a claim identically, and a verdict rejecting one
       // reference would then drop the sound one with it.
       const numbered = peerGating.map((f, i) => ({ ...f, id: `G${i + 1}` }));
-      const ground = await agent(cycleGroundingPrompt(cycle, numbered), {
+      // What a repeat can be a repeat OF: the declines of the pass this round
+      // reviewed — every one of which the reviewer that just passed was shown —
+      // and the ones an earlier round already set a repeat aside over. Listed
+      // under ids of the script's own, for the reason the findings are.
+      const handedById = new Map(
+        [...((findings && findings.carried) || []), ...((findings && findings.reviewer) || []), ...((findings && findings.peer) || [])]
+          .filter((f) => f && f.id)
+          .map(({ id, ...f }) => [id, f]),
+      );
+      const declines = [
+        ...(fix.dispositions || [])
+          .filter((d) => d && d.disposition === "declined")
+          .map((d) => ({ finding: handedById.get(d.findingId) || d.finding || "", reason: d.detail || "" })),
+        ...standingDeclines,
+      ];
+      const declined = declines.map((d, i) => ({ id: `D${i + 1}`, finding: d.finding, reason: d.reason }));
+      const ground = await agent(cycleGroundingPrompt(cycle, numbered, declined), {
         label: `${lp}ground#${rounds}`,
         schema: CYCLE_GROUNDING_SCHEMA,
         effort: "low",
@@ -2337,13 +2392,28 @@ async function runReviewCycle(cycle) {
         for (const v of ground.verdicts) {
           if (v && v.grounded === false && !dropped.has(v.id)) dropped.set(v.id, v.why || "");
         }
+        // A repeat is named the same way, by a verdict pairing a finding's id
+        // with a listed decline's. A discard wins over it: a reference that is
+        // not there repeats nothing.
+        const repeated = new Map();
+        for (const v of ground.verdicts) {
+          const decline = v && typeof v.repeatsDeclined === "string" ? declines[declined.findIndex((d) => d.id === v.repeatsDeclined.trim())] : undefined;
+          if (decline && !repeated.has(v.id)) repeated.set(v.id, decline);
+        }
         peerGating = numbered.flatMap(({ id, ...f }) => {
-          if (!dropped.has(id)) return [f];
-          discardedPeerFindings.push({ round: rounds, provider: f.provider, finding: f.claim, why: dropped.get(id) });
-          return [];
+          if (dropped.has(id)) {
+            discardedPeerFindings.push({ round: rounds, provider: f.provider, finding: f.claim, why: dropped.get(id) });
+            return [];
+          }
+          if (repeated.has(id)) peerRepeats.set(f, repeated.get(id));
+          return [f];
         });
       }
     }
+    // A repeat stops gating; nothing else about it changes unless the round
+    // then passes. A round that fails on something else hands it to the fixer
+    // with the rest, to be disposed like any finding.
+    const peerFresh = peerGating.filter((f) => !peerRepeats.has(f));
 
     // Deviation coverage, the mirror of disposition coverage: every deviation
     // this pass says still STANDS must carry the reviewer's half — in-spec
@@ -2358,7 +2428,7 @@ async function runReviewCycle(cycle) {
     // it can do, and adding one it CANNOT — the reviewer's own judgment — would
     // make every failed round carrying a deviation cost an extra pass to
     // dispose a finding the next reviewer answers by itself.
-    const wouldPass = !!review.pass && peerGating.length === 0 && undisposed.length === 0;
+    const wouldPass = !!review.pass && peerFresh.length === 0 && undisposed.length === 0;
     const assessments = Array.isArray(review.deviationAssessments) ? review.deviationAssessments : [];
     // Keyed by deviation text, the FIRST usable entry winning, because what the
     // round gates on is exactly what it may publish. The gate needs only ONE
@@ -2443,6 +2513,16 @@ async function runReviewCycle(cycle) {
     // beside the claims it settles: an assessment from a round that failed
     // judged a packet the fixer has since changed.
     deviationAssessments = [...usableAssessments.values()];
+    // And it passed over every repeat the spot-check named, so each is set
+    // aside here: recorded for the maintainer on whichever exit follows, and
+    // its decline kept standing for the rounds after this one.
+    const reraised = [];
+    for (const [f, decline] of peerRepeats) {
+      reraisedDeclines.push({ round: rounds, provider: f.provider, finding: f.claim, declined: decline.reason });
+      if (!standingDeclines.includes(decline)) standingDeclines.push(decline);
+      reraised.push({ ...f, declined: { finding: decline.finding, reason: decline.reason } });
+      log(`peer (${f.provider}) round ${rounds}: set aside a repeat of a decline the reviewer accepted — ${f.claim}`);
+    }
 
     // Round passed. light mode ends here, recording undisposed remarks as such.
     // It carries the flake record too, and is the exit that needs it MOST:
@@ -2473,6 +2553,7 @@ async function runReviewCycle(cycle) {
       reviewer: [],
       reviewerNotes: review.notes || "(no notes — confirm nothing in the passing reports needs acting on)",
       peer: [],
+      reraised,
     };
   }
 }
