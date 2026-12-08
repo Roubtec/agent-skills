@@ -8,7 +8,7 @@
 # detached processes, so the identity handoff, the deadline and the teardown
 # are exercised for real; the one thing a real process cannot do — survive
 # KILL — is driven by sourcing the helper beside a fake `kill` and a fake
-# /proc. Needs Bash, git, jq, coreutils and Linux /proc.
+# /proc. Needs Bash, git, jq, coreutils, ps and Linux /proc.
 # shellcheck disable=SC2319 # `ok <label> $?` after a `[ … ]` test is the point
 # shellcheck disable=SC2016 # single-quoted text is literal prompt bytes, or a program for another shell
 set -uo pipefail
@@ -215,6 +215,10 @@ transcript)
 	printf '%s\n' "+  return 401 if unauthorized" "+  // rate limit the caller" >&2
 	exit 0
 	;;
+status)
+	echo "error: unexpected status 429" >&2
+	exit 1
+	;;
 old-error)
 	echo "error: a hiccup the provider recovered from" >&2
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "progress $i" >&2; done
@@ -267,8 +271,49 @@ if [ "$1" = usage ]; then
 	echo "$state" >&2
 	exit 1
 fi
-echo "the muse stub is only ever asked for usage" >&2
-exit 99
+[ "$1" = exec ] || { echo "the muse stub is asked for usage or exec" >&2; exit 99; }
+n=$(($(cat "$STEER/muse.count" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STEER/muse.count"
+for a in "$@"; do printf '%s\n--ARG--\n' "$a"; done >"$STEER/muse.args.$n"
+{ pwd; readlink /proc/$$/fd/0; } >"$STEER/muse.env.$n"
+mode="$(cat "$STEER/muse.mode" 2>/dev/null || echo pass)"
+model="" prev=""
+for a in "$@"; do
+	[ "$prev" != --model ] || model="$a"
+	prev="$a"
+done
+# What it says on stderr is what Muse 1.4.25 says, the paths and the request id
+# aside: with no login that is one line and nothing else, and a model it will
+# not serve is refused by name, the default's where none was asked for.
+refuse() {
+	echo "agent loop failed: model failed: model \`${model:-muse-wonder-1.0}\` does not exist or you lack access [request_id=$MUSE_REQUEST_ID]" >&2
+}
+if [ "$mode" = auth ]; then
+	echo "missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json" >&2
+	exit 1
+fi
+echo "muse: workspace root: $(pwd) (cwd default)" >&2
+echo "muse: Agent delegation: auto unavailable: workspace is untrusted." >&2
+echo "muse: warning: project MCP servers from .mcp.json, if any, are not loaded because the workspace is untrusted; restart with --trust-workspace to load them" >&2
+case "$mode" in
+pass) cat "$STEER/muse.review" ;;
+refused)
+	refuse
+	exit 1
+	;;
+refused-named)
+	if [ -n "$model" ]; then
+		refuse
+		exit 1
+	fi
+	cat "$STEER/muse.review"
+	;;
+refused-hang)
+	refuse
+	exec sleep 300
+	;;
+hang) exec sleep 300 ;;
+esac
 STUB
 chmod +x "$ALL/peer-review-run" "$NOHELPER/codex" "$NOHELPER/claude" "$NOHELPER/muse"
 for tool in codex claude muse; do ln -s "$NOHELPER/$tool" "$ALL/$tool"; done
@@ -282,7 +327,14 @@ fresh() { # a clean steering directory and a new artifact directory in $A
 	A="$WORKDIR/art/$N"
 	printf 'VERDICT: PASS\nVERIFICATION: STATIC (executed no tests)\n' >"$STEER/helper.review"
 	cp "$STEER/helper.review" "$STEER/codex.review"
+	cp "$STEER/helper.review" "$STEER/muse.review"
 }
+MUSE_FULL=muse-wonder-full-1.0
+# What the muse stub ends a failure line with: a v4 UUID, as Muse's request id
+# is, picked for the `429` and the `401` in it, which are an id's digits and no
+# status.
+export MUSE_REQUEST_ID=3a429ec9-3693-401c-905b-847fd07405a4
+MUSE_FLAGS="--disable-write --approval-mode never --no-foreign-personal-context --disable-web-tools --reasoning-effort medium"
 args_of() { # <stub> <call number>: the logged arguments, one per line, the prompt replaced
 	awk -v RS='\n--ARG--\n' '{ if ($0 ~ /\n/) print "<PROMPT>"; else print }' "$STEER/$1.args.$2" | tr '\n' ' '
 }
@@ -696,13 +748,15 @@ is "5: ...and its pass is a pass" "$(first)|$(val provider)" "outcome=passed|mus
 fresh
 echo usage-provider >"$STEER/helper.mode"
 OUT="$(peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
-is "5: a helper that predates the muse provider makes muse unavailable, naming the helper's refusal and not its synopsis" "$?|$(first)|$(val reason)" \
-	"0|outcome=unavailable|peer-review-run predates this launch: peer-review-run: unsupported --provider 'muse' (claude|codex)"
+is "5: a helper that predates the muse provider hands muse to the direct launch, naming the helper's refusal and not its synopsis" "$?|$(first)|$(val fallback_reason)" \
+	"0|outcome=launched|peer-review-run predates this launch: peer-review-run: unsupported --provider 'muse' (claude|codex)"
+peer collect --artifact-dir "$A" >/dev/null
 fresh
 echo usage-attempts >"$STEER/helper.mode"
 OUT="$(peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
-is "5: so does a helper that knows muse but not a flag of this launch" "$?|$(first)|$(val reason)" \
-	"0|outcome=unavailable|peer-review-run predates this launch: peer-review-run: unknown flag '--attempts'"
+is "5: so does a helper that knows muse but not a flag of this launch" "$?|$(first)|$(val fallback_reason)" \
+	"0|outcome=launched|peer-review-run predates this launch: peer-review-run: unknown flag '--attempts'"
+peer collect --artifact-dir "$A" >/dev/null
 fresh
 echo usage-other >"$STEER/helper.mode"
 OUT="$(peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
@@ -725,13 +779,62 @@ is "5: a muse review file that is a directory is no review file" "$(first)|$(val
 fresh
 echo passed-nofile >"$STEER/helper.mode"
 OUT="$(peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
-is "5: a muse verdict with no review file is forfeited: there is no direct launch" "$(first)|$(val reason)" "outcome=forfeited|helper result carried no usable reviewFile"
+is "5: a muse verdict with no review file is forfeited: the helper spent the one long attempt" "$(first)|$(val reason)" "outcome=forfeited|helper result carried no usable reviewFile"
 fresh
 BIN="$NOHELPER"
 OUT="$(peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
-is "5: muse without the helper is unavailable" "$?|$(first)|$(val reason)" "0|outcome=unavailable|peer-review-run absent from PATH"
-[ ! -e "$A/manual.state" ]
-ok "5: ...and nothing was launched for it" $?
+is "5: muse without the helper is launched directly, as one long attempt" "$?|$(first)|$(val path)|$(val budget)|$(val fallback_reason)" "0|outcome=launched|manual|long|peer-review-run absent from PATH"
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: ...and collect reads its pass from its stdout, naming the model that attempt asked for" "$?|$(first)|$(val review_file)|$(val effort)|$(val model)|$(val attempt)|$(cat "$STEER/muse.count")" \
+	"0|outcome=passed|$A/manual-attempt-1/peer-review.out|medium|$MUSE_FULL|1|1"
+is "5: muse is launched on its stronger model, without write tools or approvals, untrusted, with the prompt as a file" "$(args_of muse 1)" \
+	"exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
+is "5: ...an id the script holds in one place, so that only one can go stale" "$(grep -o -F -- "$MUSE_FULL" "$HELPER" | wc -l | tr -d ' ')" 1
+is "5: ...standing in the worktree with stdin closed" "$(tr '\n' '|' <"$STEER/muse.env.1")" "$REPO|/dev/null|"
+has "5: its stderr is kept apart from the review" "$(cat "$A/manual-attempt-1/peer-review.stderr")" "the workspace is untrusted"
+fresh
+echo auth >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a muse that is logged out is unavailable, in Muse's own words, and its one attempt is not repeated" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" \
+	"0|outcome=unavailable|missing meta credentials: run \`muse login\` or set META_API_KEY, or save credentials at /home/t/.config/muse/auth.json|1"
+fresh
+echo refused-named >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a muse that refuses the stronger model is asked once more, on the long budget too, and that attempt's pass is the answer" "$?|$(first)|$(val attempt)|$(val review_file)|$(val budget)|$(cat "$STEER/muse.count")" \
+	"0|outcome=passed|2|$A/manual-attempt-2/peer-review.out|long|2"
+lacks "5: ...which names no model, as that attempt named none" "$OUT" "model="
+is "5: ...the first launch having named the stronger model" "$(args_of muse 1)" "exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
+is "5: ...and the second none, and nothing else differing" "$(args_of muse 2)" "exec --prompt-file $A/peer-review.prompt $MUSE_FLAGS "
+is "5: ...after the line Muse refuses a model with, and nothing on stdout" "$(tail -n 1 "$A/manual-attempt-1/peer-review.stderr")|$(wc -c <"$A/manual-attempt-1/peer-review.out" | tr -d ' ')" \
+	"agent loop failed: model failed: model \`$MUSE_FULL\` does not exist or you lack access [request_id=$MUSE_REQUEST_ID]|0"
+is "5: a second collect repeats that answer without a third launch" "$(peer collect --artifact-dir "$A" | head -n 1)|$(cat "$STEER/muse.count")" "outcome=passed|2"
+fresh
+echo refused >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --budget short >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a muse that refuses its default too is failed, in Muse's own words and not those of the notices before them, with no third launch on a short budget either" "$?|$(first)|$(val attempt)|$(val reason)|$(cat "$STEER/muse.count")" \
+	"0|outcome=failed|2|agent loop failed: model failed: model \`muse-wonder-1.0\` does not exist or you lack access [request_id=$MUSE_REQUEST_ID]|2"
+is "5: ...its second launch being the one that names no model, not a retry of the first" "$(args_of muse 2)" "exec --prompt-file $A/peer-review.prompt $MUSE_FLAGS "
+lacks "5: ...and no model is reported for a review that never came" "$OUT" "model="
+is "5: ...nor is the 401 or the 429 in its request id read as a status, which would have made it unavailable" "$(first)" "outcome=failed"
+fresh
+echo refused-hang >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline 1 >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a refusal on the stderr of a muse that had to be stopped at its deadline starts nothing: a timeout" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" "0|outcome=timeout|no verdict within 2 seconds|1"
+fresh
+echo hang >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --budget short --deadline 1 >/dev/null
+OUT="$(peer collect --artifact-dir "$A" --wait 60)"
+is "5: an ordinary retry, on a forced short budget, names the model its first attempt named" "$(first)|$(val attempt)|$(args_of muse 2)" \
+	"outcome=timeout|2|exec --prompt-file $A/peer-review.prompt --model $MUSE_FULL $MUSE_FLAGS "
+fresh
+echo hang >"$STEER/muse.mode"
+peer run --provider muse --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline 1 >/dev/null
+OUT="$(peer collect --artifact-dir "$A")"
+is "5: a muse past twice the deadline is stopped as a timeout, with no second attempt" "$?|$(first)|$(val reason)|$(cat "$STEER/muse.count")" "0|outcome=timeout|no verdict within 2 seconds|1"
 
 # --- 6: the direct launch -------------------------------------------------------
 launch() { peer run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" "$@"; }
@@ -885,6 +988,7 @@ manual_case "whitespace alone is empty output too" blank "" "outcome=forfeited" 
 manual_case "prose with no verdict line is forfeited as garbled output" garbled "" "outcome=forfeited" "garbled output" 1
 lacks "6: ...and offers no review" "$OUT" "review_file="
 manual_case "a login failure is unavailable, with the provider's words, and is not retried" auth "" "outcome=unavailable" "ERROR: You are not logged in. Run codex login." 1
+manual_case "so is a 429 that no letter or digit touches" status "" "outcome=unavailable" "error: unexpected status 429" 1
 manual_case "a crash is told by the first error line of the stderr tail, not its last line" crash-then-noise "" "outcome=failed" "ERROR: stream error" 2
 manual_case "an auth word in the transcript a provider echoes is not the provider's own error" transcript "" "outcome=forfeited" "empty output" 1
 manual_case "a provider that dies without a word left no status to read: empty output, no retry" die "" "outcome=forfeited" "empty output" 1
@@ -981,7 +1085,7 @@ ok "6: ...with the helper never run" $?
 for provider in claude muse; do
 	fresh
 	OUT="$(nojq run --provider "$provider" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --evidence-base "$BASE_OID" 2>&1)"
-	is "6: without jq $provider cannot be read on either path: the script's own failure" "$?|$OUT" "1|peer: jq is required to read the $provider result"
+	is "6: without jq a helper's $provider result cannot be read: the script's own failure" "$?|$OUT" "1|peer: jq is required to read the $provider result"
 done
 
 fresh
@@ -1177,6 +1281,37 @@ is "8: ...naming the recorded provider and what it survived" "$(val pid)|$(val r
 has "8: ...after TERM went to that identity" "$(signals)" "-TERM $PID|-0 $PID|"
 has "8: ...and KILL" "$(signals)" "-KILL $PID|"
 kill -KILL "$PID" 2>/dev/null
+
+# Where there is no /proc the same identity comes from ps: a real provider,
+# launched, collected and stopped with PEER_PROC_ROOT empty.
+noproc() { # <commands...>: the helper sourced with no /proc to read
+	(
+		export A REPO FACTS_FILE="$FACTS" IDFILE
+		PATH="$NOHELPER:/usr/bin:/bin" bash -c 'source "$1"; PEER_PROC_ROOT=""; shift; eval "$1"' peer-test "$HELPER" "$@"
+	)
+}
+fresh
+OUT="$(noproc 'main run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS_FILE"')"
+is "8: without /proc the launch still hands over an identity" "$?|$(first)" "0|outcome=launched"
+read -r PID START <"$A/manual-attempt-1/peer-review.pid"
+is "8: ...the provider's PID beside the digits of its start time" "$PID|$START" "$(pid_of 1)|$(printf '%s' "$START" | tr -cd 0-9)"
+OUT="$(noproc 'main collect --artifact-dir "$A"')"
+is "8: ...and its pass is collected" "$?|$(first)" "0|outcome=passed"
+fresh
+echo hang >"$STEER/codex.mode"
+noproc 'main run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS_FILE"' >/dev/null
+PID="$(pid_of 1)"
+cp "$A/manual-attempt-1/peer-review.pid" "$IDFILE"
+noproc 'peer_alive "$IDFILE"'
+is "8: ...a running provider answers under its ps identity" "$?" 0
+echo "$PID 1" >"$IDFILE"
+noproc 'peer_alive "$IDFILE"'
+is "8: ...and not under another start time" "$?" 1
+cp "$A/manual-attempt-1/peer-review.pid" "$IDFILE"
+noproc 'peer_stop "$IDFILE"'
+is "8: ...and is stopped by that identity" "$?" 0
+gone "$PID"
+ok "8: ...for real" $?
 
 # --- 9: the budget, the effort, the basis and the round's record ---------------------
 BIN="$ALL"

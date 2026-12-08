@@ -1254,16 +1254,12 @@ function cycleDeviationVerdict(recommendation) {
 //                   answer `absent` (no binary), which drops it for the run
 //                   with no round entries at all — a container without it has
 //                   nothing to report. Present but unusable is still reported.
-//   directLaunch    whether the script can start the provider itself where the
-//                   `peer-review-run` helper is absent or its verdict names no
-//                   review file; false where the helper is the only route
 //   launchNote      a provider setting the launch must leave alone
 const CYCLE_PEER_PROVIDERS = [
-  { id: "codex", quietWhenAbsent: false, directLaunch: true, launchNote: "" },
+  { id: "codex", quietWhenAbsent: false, launchNote: "" },
   {
     id: "muse",
     quietWhenAbsent: true,
-    directLaunch: false,
     launchNote: " Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the user's saved Muse setting, and this stage leaves it as saved.",
   },
 ];
@@ -1275,8 +1271,9 @@ const CYCLE_PEER_PROVIDERS = [
 // `strength` and `fallbackReason` are notes, not control flow: the first is
 // the model and effort the script reports for the round (the helper result's,
 // or on the direct launch the launch's own pin), the second the one-line
-// reason a round took the direct launch (helper absent, its result unreadable
-// without jq, or a passed/issues result with no usable `reviewFile`). Neither is required, and neither
+// reason a round took the direct launch (helper absent or older than the
+// provider, its result unreadable without jq, or a passed/issues result with
+// no usable `reviewFile`). Neither is required, and neither
 // decides anything — in particular a reported `model: null` is a strength note
 // and never a fallback trigger.
 //
@@ -1309,7 +1306,7 @@ const CYCLE_PEER_SCHEMA = {
     strength: { type: "string", description: "The round's strength note: `model=<model> effort=<effort>` exactly as the script's `model` and `effort` lines report them (a null written as `null`). On the helper path that is what the helper result reports; on the direct launch it is what the launch pinned, `effort=<effort>` alone where it named no model. Empty where the answer carries neither line." },
     basis: { type: "string", description: "The script's `basis` line on a passed review: `stated` where the review carries a `CHECKED:` line saying what it looked at, `unstated` where it does not. Empty on every other outcome. A note for the round's record; it never changes the outcome." },
     budget: { type: "string", description: "The attempt budget the script applied and the sizes it chose it from: `budget=<short|long> prompt_bytes=<n> diff_bytes=<n>` exactly as its lines report them, a missing line left out. Empty where the answer has no `budget` line. A note a `timeout` is read against; it decides nothing." },
-    fallbackReason: { type: "string", description: "Empty on the helper path. When this round took the direct launch, the script's one-line reason: the helper was absent from PATH, its result could not be read, or its passed/issues result carried no usable `reviewFile`." },
+    fallbackReason: { type: "string", description: "Empty on the helper path. When this round took the direct launch, the script's one-line reason: the helper was absent from PATH or predates the provider, its result could not be read, or its passed/issues result carried no usable `reviewFile`." },
     reason: { type: "string", description: "The provider/helper reason verbatim; distinguishes empty/garbled forfeitures for the adaptive throttle. Always emit it: an empty string where the outcome carries no reason, never an omitted field." },
     teardownFailure: { type: "boolean", description: "The ONE result that is not non-blocking: true ONLY when a provider process this stage launched could not be proven dead after the bounded TERM/KILL sequence. The cycle stops on it for operator intervention. False on every ordinary path, including this stage's own failures." },
   },
@@ -1731,7 +1728,6 @@ const CYCLE_PEER_MAP_REVIEW = `For \`passed\` or \`issues\`, read the file \`rev
 // schema. What differs per provider comes from its roster entry. No launch
 // writes back to saved configuration.
 function cyclePeerPrompt(cycle, state, provider) {
-  const direct = !!provider.directLaunch;
   const evidence = {
     branch: cycle.branch,
     base: cycle.base,
@@ -1757,7 +1753,7 @@ ${CYCLE_DESTROY_BOUNDARY}
 
 The peer examines this worktree READ-ONLY; you edit nothing either. The cycle's fresh reviewer is examining the same committed state concurrently, as may another peer's stage — readers are safe beside each other, and the reviewer alone owns builds/execution.
 
-${CYCLE_FINISH_IN_TURN} ${direct ? "The launch command runs in the foreground and returns when the review does; where it answers that it started the provider directly, you collect that provider inside this turn. Either way you return the peer's outcome, never a promise to report it later." : "The launch command runs in the foreground and returns when the review does, so you return the peer's outcome in this turn, never a promise to report it later."}
+${CYCLE_FINISH_IN_TURN} The launch command runs in the foreground and returns when the review does; where it answers that it started the provider directly, you collect that provider inside this turn. Either way you return the peer's outcome, never a promise to report it later.
 
 ## Steps
 
@@ -1765,7 +1761,7 @@ ${preflightStep}
 2. Set \`worktree\` to the absolute worktree path the contract above names, then prepare this stage's own paths under this cycle's artifact directory: \`round_dir=${cycleShq(`${state.artifactDir}/round-${state.round}/peer-${provider.id}`)}\`, \`mkdir -p "$round_dir"\`, and \`prompt_file="$round_dir/peer-prompt.txt"\`. That directory is outside the reviewed worktree by construction. Another peer's stage is running beside this one with a directory of its own; stay inside yours.
 3. Write the peer prompt below VERBATIM to \`$prompt_file\` with a quoted heredoc (\`<<'PEER_PROMPT'\`) — never assemble it through shell interpolation.
 4. Launch: run \`review-cycle-peer run --provider ${provider.id} --worktree "$worktree" --artifact-root "$round_dir" --prompt-file "$prompt_file" --base ${cycleShq(cycle.base)} --round ${state.round}\` exactly once, in the foreground, inside this Peer stage. The script makes this launch a directory of its own under that root and answers its path as \`artifact_dir\`. Set the caller-side Bash/tool wait to at least 570 seconds but strictly below its roughly 600-second cap. \`--base\` has the script measure the diff, which this prompt does not hold. Do not background, poll, retry, or signal it: the script runs the \`peer-review-run\` helper where that is on PATH, at medium effort and with no model named, and the helper owns timeout, transient-only retry, and provider-tree reaping inside that wait.${provider.launchNote} The script answers in \`key=value\` lines, \`outcome=\` first.
-5. ${direct ? "If the answer is \`outcome=launched\`, the script started the provider directly, because the helper is absent, \`jq\` is not there to read its result, or its verdict named no usable review file: set \`fallbackReason\` to the \`fallback_reason\` value exactly, then run \`review-cycle-peer collect --artifact-dir \"$artifact_dir\"\`, with the \`artifact_dir\` value of that answer exactly, under the same wait, and again for as long as it answers \`outcome=pending\`. The script owns that launch's deadline, its one retry, and its teardown; never probe or signal the provider yourself. On any other answer \`fallbackReason\` stays empty." : "This provider has no direct launch, so the script never answers \`launched\` and \`fallbackReason\` stays empty: a missing helper, or one too old for this provider, comes back \`unavailable\`."}
+5. If the answer is \`outcome=launched\`, the script started the provider directly: set \`fallbackReason\` to the \`fallback_reason\` value exactly, then run \`review-cycle-peer collect --artifact-dir "$artifact_dir"\`, with the \`artifact_dir\` value of that answer exactly, under the same wait, and again for as long as it answers \`outcome=pending\`. The script owns that launch's deadline, any retry, and its teardown; never probe or signal the provider yourself. On any other answer \`fallbackReason\` stays empty.
 6. Carry the final answer's \`outcome\` and \`reason\` exactly: the script's \`reason\` verbatim, the empty string where it is empty — never omitted, and never invented. ${CYCLE_PEER_MAP_NOTES} Exit status 3 is the one stop: the script could not prove a provider it launched dead (\`teardown=survivor\`). Do not retry, do not decide the round, and do not advance: return immediately with \`teardownFailure\` true, outcome \`failed\`, and a \`detail\` naming the surviving \`pid\` and the \`reason\`. The cycle stops on that flag for operator intervention; a non-blocking outcome alone would let it keep fixing and publishing while the provider is still alive. Any other non-zero exit, or an answer with no \`outcome=\` line, is the script's own failure and never a verdict: return \`failed\` with its stderr line as \`detail\`.
 7. ${CYCLE_PEER_MAP_REVIEW}
 

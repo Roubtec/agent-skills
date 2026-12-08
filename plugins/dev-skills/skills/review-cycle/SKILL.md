@@ -169,7 +169,8 @@ Preflight it once per run beside the Peer's own preflight, unless `peer-opinions
 `absent` means this container has no Muse and the run says nothing about it; `unavailable` means no second peer this run, said once in the final summary.
 A batch orchestrator preflights it once for the whole batch, like the Peer.
 Launch it with `peer.sh run --provider muse` on the Peer's facts file, `--artifact-root`, `--base` and `--round`, exactly once, in the foreground, inside its own role started at the same moment as the Peer's, under the same caller-side wait.
-It runs through `peer-review-run` only, as one long attempt rather than two short ones, so it never answers `launched`; an `unavailable` from the launch itself (the helper is missing, or predates Muse) means no second peer for the rest of the run, stated once.
+It gets the long budget at any size, through `peer-review-run` where that is on PATH; where the helper is missing or predates Muse the script starts Muse itself and answers `launched`, collected as the Peer's direct launch is.
+An `unavailable` from the launch itself means no second peer for the rest of the run, stated once.
 Contributor mode is the user's saved Muse setting, which also decides how fast their Muse allowance is spent, so leave it alone: set no `MUSE_CONTRIBUTOR_MODE` for the call.
 Its result lands in the outcome vocabulary below and feeds the gate, the grounding spot-check, the verbatim relay, and the pass-note consumption on the Peer's terms, its `model` and `effort` are recorded beside the Peer's, and its launches count toward the same batch throttle.
 
