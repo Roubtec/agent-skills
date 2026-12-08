@@ -267,7 +267,7 @@ const CYCLE_FIX_SCHEMA = {
     summary: { type: "string", description: "One paragraph: what this pass did." },
     dispositions: {
       type: "array",
-      description: "EXACTLY one entry per reviewer/peer finding this pass was handed. EVERY handed finding must appear once — coverage is checked structurally by `findingId`; an uncovered finding, a finding given duplicate dispositions, and a disposition naming an id that was never handed all carry back to the next pass.",
+      description: "EXACTLY one entry per reviewer/peer finding this pass was handed. EVERY handed finding must appear once — coverage is checked structurally by `findingId`; an uncovered finding, a finding given duplicate dispositions, and a disposition naming an id that was never handed all carry back to the next pass. A peer finding handed as SET ASIDE carries no id and is not one of these: it takes an entry only where you fix it.",
       items: {
         type: "object",
         properties: {
@@ -1384,7 +1384,7 @@ function cycleDeclinedBlock(declined) {
   return `
 ## Declines a passing reviewer accepted
 
-A fixer pass DECLINED each finding below for the reason given, and a reviewer round that passed was shown the decline and accepted it. A peer never sees that verdict, so it may have raised a declined finding again. For each peer finding, also answer \`repeatsDeclined\`: the \`id\` below of the ONE decline it repeats — the SAME claim about the SAME site, however it is argued this time, including an argument that the decline's reason is wrong. A finding about anything the decline did not cover is NEW: leave \`repeatsDeclined\` empty, and when in doubt leave it empty. A repeat is not a discard — it stays \`grounded: true\`, does not gate this round, and is handed to the final fixer pass beside the decline it answers.
+A fixer pass DECLINED each finding below for the reason given, and a reviewer round that passed was shown the decline and accepted it. A peer never sees that verdict, so it may have raised a declined finding again. For each peer finding, also answer \`repeatsDeclined\`: the \`id\` below of the ONE decline it repeats — the SAME claim about the SAME site, however it is argued this time, including an argument that the decline's reason is wrong. A finding about anything the decline did not cover is NEW, and so is one that faults a change made since the decline: leave \`repeatsDeclined\` empty, and when in doubt leave it empty. A repeat is not a discard — it stays \`grounded: true\`, does not gate this round, and is handed to the final fixer pass beside the decline it answers.
 
 ${JSON.stringify(declined, null, 2)}
 `;
@@ -1640,8 +1640,9 @@ function cycleUndisposedFindings(findings, fix, knownQuestionIds, retirableQuest
 //   reraisedDeclines ({ round, provider, finding, declined } entries: a peer
 //     finding a PASSING round set aside because it repeats a finding the fixer
 //     declined and a reviewer accepted, with that decline's reason. A log of
-//     the disagreement for the maintainer, never a gate: each was handed to
-//     the confirmation pass, and `findingDispositions` says what came of it),
+//     the disagreement for the maintainer, never a gate. Where a confirmation
+//     pass followed the round it was handed each one beside its decline; none
+//     follows under `light` or on the last round the cap permits),
 //   outstanding, artifactDir,
 //   undisposed (present only where a passing round ENDED the cycle with no
 //     confirmation pass after it — under `light`, and on the last round the cap
@@ -1741,11 +1742,14 @@ async function runReviewCycle(cycle) {
   const peerRounds = [];
   const discardedPeerFindings = [];
   const reraisedDeclines = [];
-  // The declines a set-aside repeat answered, kept for the rounds after it. A
-  // confirmation pass that leaves the repeat alone writes no new disposition,
-  // so without this a round bought by something ELSE that pass changed would
-  // see the next repeat as a fresh finding and gate on it after all.
-  const standingDeclines = [];
+  // The declines a set-aside repeat answered, kept while the tree a reviewer
+  // accepted them on is the tree under review. A confirmation pass that leaves
+  // the repeat alone writes no new disposition, so without this a round it
+  // buys without changing anything — a question escalated, a remark disputed —
+  // would see the next repeat as a fresh finding and gate on it after all.
+  // Emptied by any pass that changes the tree: the change may be the fix that
+  // withdraws the decline, and an objection to that fix is a new finding.
+  let standingDeclines = [];
   const artifactDirAnomalies = [];
   let artifactDir = "";
   let packet = null;
@@ -1850,6 +1854,7 @@ async function runReviewCycle(cycle) {
       schema: CYCLE_FIX_SCHEMA,
     });
     if (!fix) return result("error", `fixer returned nothing on pass ${fixerPasses}`);
+    if (fix.changed) standingDeclines = [];
 
     // The evidenced-unrelated delivery-run failure THIS pass reported, if any.
     // Read and LOGGED here — above every error return below, and above the
@@ -2410,9 +2415,10 @@ async function runReviewCycle(cycle) {
         });
       }
     }
-    // A repeat stops gating; nothing else about it changes unless the round
-    // then passes. A round that fails on something else hands it to the fixer
-    // with the rest, to be disposed like any finding.
+    // A repeat stops gating — it has its disposition already, the accepted
+    // decline, so this is no second path out of the cycle beside the discard —
+    // and nothing else about it changes unless the round then passes. A round
+    // that fails on something else hands it to the fixer with the rest.
     const peerFresh = peerGating.filter((f) => !peerRepeats.has(f));
 
     // Deviation coverage, the mirror of disposition coverage: every deviation
@@ -2513,9 +2519,7 @@ async function runReviewCycle(cycle) {
     // beside the claims it settles: an assessment from a round that failed
     // judged a packet the fixer has since changed.
     deviationAssessments = [...usableAssessments.values()];
-    // And it passed over every repeat the spot-check named, so each is set
-    // aside here: recorded for the maintainer on whichever exit follows, and
-    // its decline kept standing for the rounds after this one.
+    // Set aside on a PASSING round only, and before either exit below.
     const reraised = [];
     for (const [f, decline] of peerRepeats) {
       reraisedDeclines.push({ round: rounds, provider: f.provider, finding: f.claim, declined: decline.reason });

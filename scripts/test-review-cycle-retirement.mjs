@@ -95,7 +95,7 @@ function check(name, cond, detail) {
 // BEFORE the assertion itself, so it does not count). Bump it deliberately
 // when adding or removing one — that is the point: the number is the
 // assertion.
-const CHECKS_PER_LEG = 264;
+const CHECKS_PER_LEG = 265;
 
 // Every scenario runs inside its own guard. A scenario that THROWS — an
 // unexpected shape, a cycle that blew up — is recorded as a failed check and
@@ -2581,23 +2581,47 @@ for (const name of WORKFLOWS) {
       `${JSON.stringify(discarded.result.reraisedDeclines)} / ${JSON.stringify(discarded.result.discardedPeerFindings)}`,
     );
 
-    // The decline keeps standing. A confirmation pass that leaves the repeat
-    // alone writes no disposition, so a round bought by something else it
-    // changed must still know the decline the next repeat answers.
+    // The decline keeps standing while the tree does. A confirmation pass that
+    // leaves the repeat alone writes no disposition for it, so a round that
+    // pass buys WITHOUT changing anything — here by disputing a remark — must
+    // still know the decline the next repeat answers. It is listed after the
+    // pass's own decline, hence D2.
+    const disputeRemark = { ...PASS_PACKET, changed: false, dispositions: [{ finding: "a remark", origin: "reviewer", disposition: "declined", detail: "the remark is mistaken" }] };
     const standing = await drive({
       "peer:codex#1": issues(CLAIM),
       "peer:codex#2": issues(AGAIN),
       "ground#2": repeat("G1", "D1"),
-      "fix#3": { ...PASS_PACKET, changed: true, dispositions: [] },
+      "fix#3": disputeRemark,
       "peer:codex#3": issues(AGAIN),
-      "ground#3": repeat("G1", "D1"),
+      "ground#3": repeat("G1", "D2"),
     });
     check(
-      "a later round's repeat of a decline already set aside is set aside again, not gated on",
+      "while no pass changes the tree, a later round's repeat of a decline already set aside is set aside again",
       standing.result.verdict === "pass" && standing.result.rounds === 3 &&
         JSON.stringify(standing.result.reraisedDeclines.map((e) => `${e.round}:${e.provider}:${e.declined}`)) === JSON.stringify([`2:codex:${REASON}`, `3:codex:${REASON}`]) &&
-        /"id": "D1"[\s\S]*the sentence states the budget, not a count/.test(standing.prompts["ground#3"] || ""),
+        /"id": "D1"[\s\S]*the remark is mistaken[\s\S]*"id": "D2"[\s\S]*the sentence states the budget, not a count/.test(standing.prompts["ground#3"] || ""),
       `${standing.result.verdict}/${standing.result.rounds} / ${JSON.stringify(standing.result.reraisedDeclines)}`,
+    );
+
+    // A pass that changes the tree ends that: the change may be the fix that
+    // withdraws the decline, and an objection to that fix is a new finding.
+    // The spot-check is then shown no decline to match it against, so even a
+    // verdict that names one sets nothing aside and the finding gates.
+    const withdrawn = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "ground#2": repeat("G1", "D1"),
+      "fix#3": { ...PASS_PACKET, changed: true, dispositions: [{ finding: AGAIN, origin: "peer", disposition: "fixed", detail: "reworded the sentence" }] },
+      "peer:codex#3": issues("the reworded sentence is still wrong"),
+      "ground#3": repeat("G1", "D1"),
+      "fix#4": (prompt) => declineAll(prompt, 3),
+    }, { maxRounds: 4 });
+    check(
+      "once the confirmation pass has changed the tree, the set-aside decline no longer stands and an objection at that site gates",
+      withdrawn.result.rounds === 4 && withdrawn.result.reraisedDeclines.length === 1 && withdrawn.result.reraisedDeclines[0].round === 2 &&
+        !/## Declines a passing reviewer accepted/.test(withdrawn.prompts["ground#3"] || "") &&
+        /"id": "p3-1"/.test(withdrawn.prompts["fix#4"] || "") && !SET_ASIDE.test(withdrawn.prompts["fix#4"] || ""),
+      `${withdrawn.result.verdict}/${withdrawn.result.rounds} / ${JSON.stringify(withdrawn.result.reraisedDeclines)}`,
     );
 
     // Under `light` no confirmation pass runs, so the record is all there is.

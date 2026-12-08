@@ -21,7 +21,7 @@ Where the Reviewer passed and such repeats are all that would gate, the round pa
 Judge a repeat narrowly, at the grounding spot-check: the same claim about the same site, however it is argued this time; a finding about anything the decline did not cover is new and gates.
 Hand each repeat verbatim to the final fixer pass, beside the decline it answers, and say that leaving it takes no new disposition: that pass fixes it where the restatement changes its view, which buys what any fix buys, and otherwise lets the decline stand.
 Record every repeat in the cycle result with its provider and the decline's reason, so the disagreement reaches the maintainer.
-A decline that has stood this way keeps standing, and a later round's repeat of it is set aside the same way.
+A decline that has stood this way keeps standing until a pass changes the artifact, and a later round's repeat of it is set aside the same way; once a pass has changed anything, an objection at that site may be to the change and gates as new.
 Under `light` the record is the whole of it, since no final pass runs.
 
 ## Which range the next review covers

@@ -2475,6 +2475,7 @@ const carriedOf = (c) => ({
   ...(c.packetChecks ? { packetChecks: c.packetChecks } : {}),
   ...(c.undisposed && c.undisposed.length ? { undisposed: c.undisposed } : {}),
   ...(c.addedPaths ? { addedPaths: c.addedPaths } : {}),
+  ...(c.reraisedDeclines && c.reraisedDeclines.length ? { reraisedDeclines: c.reraisedDeclines } : {}),
   // The four keys `mergedCycle` below adds, so a re-verified run reports both
   // cycles rather than only the one that judged the pushed tree.
   ...(c.roundsByCycle ? { roundsByCycle: c.roundsByCycle } : {}),

@@ -78,7 +78,7 @@ function check(name, cond, detail) {
 // does not count. Bump it deliberately when adding or removing one — a check
 // that silently stops running is invisible to a suite that only gates on
 // failures.
-const EXPECTED_CHECKS = 59;
+const EXPECTED_CHECKS = 61;
 
 // Evaluate a workflow's declaration prefix up to its documented cut marker and
 // hand back the named ones. Each is returned by an explicit reference, so a
@@ -128,6 +128,7 @@ const FLAKE_HISTORY = [{ pass: 1, note: "the round-tier run's only failure was t
 // carriers are what puts that entry beside the message the maintainer reads —
 // the batch Summary, and the failed-cycle return of the review-addressing run.
 // Dropped, the reading survives as a count and the list it promises is nowhere.
+const RERAISED = [{ round: 2, provider: "codex", finding: "the sentence overstates the count", declined: "it states the budget" }];
 const PACKET_CHECKS = [
   { pass: 1, measured: true, dirty: [], operation: "", detail: "clean and idle" },
   { pass: 2, measured: true, dirty: [" M src/app.ts", "?? notes.txt"], operation: "", detail: "two uncommitted paths" },
@@ -226,6 +227,8 @@ const cycleResult = (extra) => ({
   check("the batch grants the close-out to every task's cycle", taskCycleConfig({ ...task, content: "c" }, true, "on").closeOut === "on");
   const reports = cycleCarried(cycleResult({ undisposed: ["a stray remark"], addedPaths: [{ pass: 1, path: "src/unbriefed.ts" }] }));
   check("the batch carrier forwards the undisposed remarks and the added paths, and only when there are any", JSON.stringify(reports.undisposed) === JSON.stringify(["a stray remark"]) && reports.addedPaths.length === 1 && !("undisposed" in plain) && !("addedPaths" in plain) && !("undisposed" in cycleCarried(cycleResult({ undisposed: [] }))), JSON.stringify(reports));
+  const reraised = cycleCarried(cycleResult({ reraisedDeclines: RERAISED }));
+  check("the batch carrier forwards a decline a peer raised again, and only when a round set one aside", JSON.stringify(reraised.reraisedDeclines) === JSON.stringify(RERAISED) && !("reraisedDeclines" in plain) && !("reraisedDeclines" in cycleCarried(cycleResult({ reraisedDeclines: [] }))), JSON.stringify(reraised.reraisedDeclines));
 
   // The no-remote branch opens no PR at all, so it must not be handed a record
   // it has nowhere to put.
@@ -501,6 +504,8 @@ const cycleResult = (extra) => ({
 
   const reports = carriedOf(cycleResult({ undisposed: ["a stray remark"], addedPaths: [{ pass: 1, path: "src/unbriefed.ts" }] }));
   check("and the undisposed remarks and the added paths, only when there are any", JSON.stringify(reports.undisposed) === JSON.stringify(["a stray remark"]) && reports.addedPaths.length === 1 && !("undisposed" in plain) && !("addedPaths" in plain), JSON.stringify(reports));
+  const reraised = carriedOf(cycleResult({ reraisedDeclines: RERAISED }));
+  check("and a decline a peer raised again, only when a round set one aside", JSON.stringify(reraised.reraisedDeclines) === JSON.stringify(RERAISED) && !("reraisedDeclines" in plain) && !("reraisedDeclines" in carriedOf(cycleResult({ reraisedDeclines: [] }))), JSON.stringify(reraised.reraisedDeclines));
 
   const { publishPrompt } = loadDeclarations("wf-address-review.js", "\nconst raw = flattenArgs(args);", ["publishPrompt"]);
   const pkt = { pr: { number: 42, url: "https://example.invalid/pr/42", branch: "b", workingBranch: "b", base: "main", headOid: "deadbeef", rebased: false }, items: [] };
