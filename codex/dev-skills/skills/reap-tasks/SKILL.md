@@ -175,9 +175,10 @@ Publishing is the orchestrator's alone, as the commit is: no verification subage
    Make that edit first and the push second.
    On many repositories an edit starts fewer or other CI lanes than a push does, duplicate runs are cancelled, and a pull request shows only its latest run, so the push has to come last for that run to be the one that tested the branch.
 3. **Push the branch:** `git push -u origin <branch>`, naming the remote and the branch because a fresh branch may have no upstream, or track the default branch.
-   Where the caller handed over the remote tip the branch was built on, push with `git push --force-with-lease=<branch>:<that tip> origin <branch>` instead, which is what a branch the caller rebased needs and what refuses the push when anything else landed on the remote in the meantime.
-   Force no other push, and never with a bare `--force`.
-   A push the remote refuses is reported with what it said and left there: an edit already made in step 2 stands, and reconciling the branch is the user's call.
+   Where the remote refuses that as not a fast-forward, the branch was rewritten since its last push, as a sweep branch rebased onto a newer `main` is: fetch it (`git fetch origin <branch>`) and push with `git push --force-with-lease=<branch> --force-if-includes -u origin <branch>`, without asking.
+   That push goes through only where the remote tip is a commit this checkout's branch held before it was rewritten, so it replaces an older copy of the same work and nothing else.
+   Where it is refused too, the remote holds commits this branch never included: stop, report the remote tip, and ask the user how to reconcile where they can answer, and otherwise leave the branch unpushed and say so.
+   Never push with a bare `--force`, and an edit already made in step 2 stands whatever became of the push.
 4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <default branch> --head <branch>`, with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
    Read back the pull request it printed (`gh pr view <pr-url> --json baseRefName`) and require the base you intended.
    Under `push` alone a branch with no pull request is pushed and nothing more.

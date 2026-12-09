@@ -75,8 +75,7 @@ An empty candidate list ends the run here: report that nothing delivered since t
 `reap-tasks` commits on the currently checked-out branch and verifies against the checked-out tree, so the sweep branch has to be checked out and current before the handoff.
 
 - If `origin/task-sweep` exists, check out a local `task-sweep` that carries everything on it — a new tracking branch, or an existing local one brought up with `git merge --ff-only origin/task-sweep`, which keeps unpushed local commits and refuses a diverged branch — and only then rebase it onto `origin/main`. A stale sweep branch verifies stale code and may lack task files that landed on `main` after it was cut, and one that lacks what another session pushed overwrites that work at the next push. Stop and ask if the local branch has diverged from `origin/task-sweep` or the rebase conflicts.
-  The push will need `--force-with-lease=task-sweep:<the origin/task-sweep tip this run built on>`: pinned to that tip, the push is refused when anything landed on the remote branch in the meantime, which a bare lease no longer notices once a later fetch has moved the tracking ref.
-  Tell the user so, or, where this run was given `push` or `pr`, record that tip for the handoff.
+  The rebased branch no longer fast-forwards `origin/task-sweep`, so its next push is a leased one: under `push` or `pr` `reap-tasks` makes it without asking (*Publishing the result*, step 3), and otherwise it is the user's to make.
 - If it does not exist, ask the user where to commit the reap, offering to cut a new `task-sweep` off `origin/main`, and check out the result.
 
 Those cases are the happy path.
@@ -93,7 +92,7 @@ Carry every such decision into the summary, and pass the mode through to `reap-t
 Emit the prepared candidate list to the user for information and transparency.
 
 Invoke `$reap-tasks` with the candidate list (task numbers or task-file paths) as its argument, passing `hands-off` through when this run is hands-off.
-Pass `push` or `pr` through too when this run was given one, together with the `origin/task-sweep` tip *Preparing the branch* recorded where the branch was built on one, which is the lease `reap-tasks` pushes with.
+Pass `push` or `pr` through too when this run was given one.
 `reap-tasks` may reach out to the user for answers or confirmations, so hand off to it interactively (unless this run is hands-off).
 
 The job of `batch-reap` is done once `reap-tasks` has been triggered.
