@@ -415,7 +415,8 @@ Publication runs in the working location: the re-check, the resolved push remote
 **Edit the PR's title or description before the push, not after it.**
 Where this run changed what either should say — an assumption the fixes overturned, a maintainer call now on record — make that edit first (`gh pr edit <N> --repo <owner>/<repo>`, with `--title`, or with `--body-file`, which replaces the whole description and so holds the current text as amended), then push.
 On many repositories an edit starts fewer or other CI lanes than a push does, duplicate runs are cancelled, and a PR shows only its latest run, so the push has to come last for that run to be the one that tested the code.
-This is a preference wherever practical, never a gate: a push that then stops is reported as it would be anyway, with the edit already made, and the Summary comment, which ordinarily starts no run, needs no place in this order: it stays where the list below posts it, once the push's outcome is known.
+This is a preference wherever practical, never a gate: a push that then stops is reported as it would be anyway, with the edit already made.
+The Summary comment, which ordinarily starts no run, needs no place in this order: it stays where the list below posts it, once the push's outcome is known.
 
 1. **Re-check and push:** run `pr-branch.sh push --repo <owner>/<repo> --pr <N> --expect <headRefOid>`, naming the head step 1 reconciled against.
 
