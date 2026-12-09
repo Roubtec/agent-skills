@@ -82,6 +82,10 @@ function section(text, start, end) {
   return text.slice(from, to < 0 ? text.length : to);
 }
 
+// The one sentence a consumer's preflight carries in the Claude mirror alone:
+// its `Agent` tool can name a model for a spawn, while the Codex mirror's
+// spawn rules say to omit model overrides.
+const MODEL_HINT = "Spawn it on a smaller, cheaper model where the `Agent` tool's `model` parameter offers one: the lookup needs no more.\n";
 const inlineExceptions = [];
 for (const skill of ["address-tasks", "address-tasks-serialized", "reap-tasks"]) {
   const plugin = read("plugins", "dev-skills", "skills", skill, "SKILL.md");
@@ -91,7 +95,8 @@ for (const skill of ["address-tasks", "address-tasks-serialized", "reap-tasks"])
   const codexPreflight = section(codex, "## Task-pointer preflight", preflightEnd);
   check(`${skill} exposes numbers as a first-class argument`, /mixed-list of task numbers, task-file paths, and globs/.test(plugin) && /mixed-list of task numbers, task-file paths, and globs/.test(codex));
   check(`${skill} preflight exists in both mirrors`, pluginPreflight.length > 0 && codexPreflight.length > 0);
-  check(`${skill} preflight is byte-identical across mirrors`, pluginPreflight === codexPreflight);
+  check(`${skill} hints at a smaller model right after the delegation, in the Claude mirror only`, pluginPreflight.includes(`fresh resolution subagent with its own context window.\n${MODEL_HINT}Hand it`) && pluginPreflight.split(MODEL_HINT).length - 1 === 1 && !/cheaper model/.test(codexPreflight));
+  check(`${skill} preflight is byte-identical across mirrors but for that sentence`, pluginPreflight.replace(MODEL_HINT, "") === codexPreflight);
   check(`${skill} delegates resolution to a fresh own-context subagent`, /run `identify-tasks`[\s\S]{0,80}fresh resolution subagent with its own context window/.test(pluginPreflight));
   check(`${skill} reconciles the packet with the raw pointer list`, /Reconcile the returned packet against the list you handed it[\s\S]*a pointer the packet accounts for nowhere is a resolution failure to report/.test(pluginPreflight));
   check(`${skill} rejects packet raw values the caller never supplied`, /no `selectedBy` or `not-found` raw value may name a pointer you never handed it[\s\S]*the same resolution failure to report/.test(pluginPreflight));
