@@ -128,8 +128,9 @@ It answers in `key=value` lines with `outcome=` first, and exits 0 for every out
 
 **Preflight once per run**, unless `peer-opinions=off`: `peer.sh preflight --provider claude`.
 `available` and `deferred` both mean launch: `deferred` is a probe that could not tell (a set `ANTHROPIC_API_KEY` beside a failed `claude auth status`, or a CLI too old to have that subcommand), so there an auth/usage `unavailable` from the first real launch marks the peer unavailable for the rest of the run.
-`unavailable` means no peer this run; record its `reason` for one final-summary note.
+`unavailable` means no `claude` peer this run; record its `reason` for one final-summary note.
 A batch orchestrator preflights once for the whole batch and never repeats the probe inside entries.
+The optional second peer is preflighted in the same breath, `peer.sh preflight --provider muse`, and launched beside this one wherever that answers `available`: read **Optional second peer: Muse**, below, before a run's first launch.
 
 **What the peer is told is a facts file and nothing else.**
 Write the evidence the Peer role above lists to a file of its own, and never the implementer's reasoning: the script builds the prompt from `peer-brief.md` and that file alone.

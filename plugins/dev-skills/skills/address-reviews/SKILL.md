@@ -50,7 +50,7 @@ Parsing is **lenient** — accept commas, `&`, `#` prefixes, and free word order
 | `push` | Passed through to every passing entry's publisher with `address-review`'s meaning: publish in full, but **ping no reviewer**. Use it to publish the batch quietly, without summoning fresh review rounds. |
 | `rebase on top of <target>` | Rebase every entry onto **this** target — a branch name or an exact commit — instead of onto each entry's own base ref; a stacked dependent still goes onto its **parent's new tip**. Read `rebase-arguments.md` first, per the stub below. |
 | `no-rebase` | **Do not rebase** — you run neither of the two rebase points for any entry, so each branch is addressed and published on the base it already sits on. It is per-invocation; a single entry sits out only because the invocation prose said so. Read `rebase-arguments.md` first, per the stub below. |
-| `peer-opinions=off` | Disable the best-effort `codex` disposition review for the whole batch. It is on by default, including in hands-off mode. |
+| `peer-opinions=off` | Disable the best-effort peer disposition reviews for the whole batch: the `codex` peer and `review-cycle`'s optional second peer, Muse. They are on by default, including in hands-off mode. |
 | `ping-codex` | Passed through to each publisher with `address-review`'s meaning: a dedicated `@codex review` comment after a real push. Implies `push`. |
 | `ping-claude` | Passed through likewise: a dedicated `@claude review` comment after a real push. Implies `push`. |
 | `ping-copilot` | Passed through likewise: a Copilot review request after a real push. Implies `push`. |
@@ -133,8 +133,8 @@ In brief, all idempotent:
    An `orphan=` line names a leftover directory under the base that holds content and no registered worktree, and a `quarantined=` line one that `wt-bootstrap` moved aside: the script deleted neither, so name each in the final summary and never remove one yourself.
 2. **Confirm GitHub API access.**
    `gh auth status` must succeed for every run because each subagent must read review threads (the `git ls-remote` probe checks git remote access, not the API).
-3. **Preflight the peer once for the batch, unless `peer-opinions=off`,** in this main working tree, per the `review-cycle` skill's peer preflight.
-   Never repeat the probe inside entries.
+3. **Preflight every peer once for the batch, unless `peer-opinions=off`,** in this main working tree, per the `review-cycle` skill's peer preflight: `peer.sh preflight --provider codex`, and `--provider muse` for the optional second peer.
+   Never repeat the probes inside entries.
    Unavailability does not block the batch; retain its reason for one final-summary note.
 4. **`git fetch origin`** to refresh remote-tracking refs.
    This updates `origin/*` only — it never moves a local branch or rewrites a worktree — so it is safe for branch entries (which work the local ref regardless) and keeps `origin/*` roughly current for orientation.
@@ -221,7 +221,7 @@ The absolute worktree path, the checked-out branch name, the **paired PR number*
 ## Per-PR phased subagents
 
 Claude subagents cannot be assumed to spawn their own subagents, so the top-level orchestrator owns every phase, including both rebase points, peer launch and triage.
-For each reviewer round, fan out one same-phase `general-purpose` `Agent` per distinct worktree concurrently and, when enabled and available, launch that entry's peer beside it; wait for each entry's own Reviewer and its launched peer, recording disabled, unavailable, or forfeited peer outcomes explicitly, then advance **that entry** — to its fix-up round or, per "Publication", its publisher — the moment its own outcomes are in.
+For each reviewer round, fan out one same-phase `general-purpose` `Agent` per distinct worktree concurrently and, when enabled and available, launch that entry's peers beside it; wait for each entry's own Reviewer and every peer it launched, recording disabled, unavailable, or forfeited peer outcomes explicitly, then advance **that entry** — to its fix-up round or, per "Publication", its publisher — the moment its own outcomes are in.
 The phase is per entry, not a batch barrier: an entry never waits for a sibling's reviewer, and the only waits between entries are the stack dependencies "Publication" and the parent gate name.
 
 At every apply boundary — immediately before Phase A, each later dependency-wave launch, and each fix-up — re-fetch each affected PR's current state and relevant remote refs, then re-verify its open/merged state, head and base names, and OIDs.
@@ -299,7 +299,7 @@ Either condition failing means redrive or resume that entry, never silent adopti
 
 ### Phase B — fresh review
 
-Spawn one fresh reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch a `codex` peer unless disabled or unavailable.
+Spawn one fresh reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch a `codex` peer, and the Muse second peer beside it, each unless disabled, absent, or unavailable.
 Complete every required fix-up and re-review in that wave before releasing dependents into Phase A, so an ordinary parent fix-up changes the tip that dependents are later pinned to rather than leaving already-reviewed dependents on the old tip; a parent tip changed again by a later rerun goes through **Descendant invalidation** above.
 Give it the verbatim review items and proposed dispositions from that PR's packet, its **pinned** effective review base (the OID that entry's latest rebase landed on, from the packet — or, where no rebase ran for it, the effective base you pinned for it at setup by the rule above — the invocation-named target's own pinned OID on a `no-rebase` batch where the invocation named one, else the commit its `baseRefName` resolved to; never `origin/<base>` or a bare `baseRefName`), branch, and worktree path — never the fixer's reasoning.
 Use `address-review` step 6's reviewer contract.
@@ -307,7 +307,7 @@ It edits nothing and reports Pass or numbered Issues.
 
 Give the peer those same inputs verbatim, not the fixer's reasoning or the Reviewer's execution steps.
 Read the `review-cycle` skill's *The peer step* before the batch's first peer launch: every rule it states binds this batch whole, later additions included.
-Launch from each entry's worktree; an auth/usage failure on a classify-at-first-invocation attempt makes the peer unavailable for all later entries and rounds.
+Launch from each entry's worktree; an auth/usage failure on a classify-at-first-invocation attempt makes that peer unavailable for all later entries and rounds.
 Share that section's one session-local adaptive throttle across every entry and round in this batch, queue launches it holds, and surface every step-down in the batch summary.
 Always wait for the Reviewer; when a peer was launched, wait for it too before deciding this entry's outcome, otherwise carry the disabled or unavailable outcome forward explicitly.
 Decide each entry's round by the `review-cycle` gate, relaying findings verbatim per that skill.
@@ -315,7 +315,7 @@ Every rule that skill states under *The loop and its gates* binds this loop whol
 
 ### Fix-up rounds
 
-For each failed entry, spawn a fresh fix-up agent with that PR's packet and the complete available outputs verbatim as separate `Reviewer findings` and, when present, `Peer (codex) findings` blocks; omit the peer block when disabled, unavailable, or forfeited.
+For each failed entry, spawn a fresh fix-up agent with that PR's packet and the complete available outputs verbatim as separate blocks, `Reviewer findings` and one `Peer (<provider>) findings` block per peer that reported; a disabled, unavailable, or forfeited peer has none.
 It works only in that worktree, addresses each finding directly, runs validation, commits everything, leaves a clean worktree, and returns an updated packet.
 Spawn a fresh reviewer — and, when enabled and available, a peer round — only once that fix-up agent's commits are on disk, its updated packet returned and adopted under Phase A's hard-check.
 The next Reviewer adjudicates any evidence-backed push-back on a peer claim.
@@ -377,8 +377,8 @@ Do **not** give any subagent another PR's context — strict per-PR isolation.
 
 Inherit `address-tasks` → "Adaptive throttling" in full (storage headroom before each fan-out, `ENOSPC` back-off, serialize shared-exclusive-resource phases, fan out less on `429`/`529`).
 
-Effective subagent concurrency remains the number of PRs in flight at once, while each review entry also starts one peer CLI process.
-Those launches count toward the batch throttle in the `review-cycle` skill's *The peer step*, the one rule that caps them; a definitive auth/usage exhaustion may mark the peer unavailable without blocking own-harness review.
+Effective subagent concurrency remains the number of PRs in flight at once, while each review entry also starts one CLI process per peer it launches.
+Those launches count toward the batch throttle in the `review-cycle` skill's *The peer step*, the one rule that caps them; a definitive auth/usage exhaustion may mark a peer unavailable without blocking own-harness review.
 
 ## Cleanup
 
