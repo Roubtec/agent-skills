@@ -75,7 +75,7 @@ An empty candidate list ends the run here: report that nothing delivered since t
 `reap-tasks` commits on the currently checked-out branch and verifies against the checked-out tree, so the sweep branch has to be checked out and current before the handoff.
 
 - If `origin/task-sweep` exists, check out a local `task-sweep` that carries everything on it — a new tracking branch, or an existing local one brought up with `git merge --ff-only origin/task-sweep`, which keeps unpushed local commits and refuses a diverged branch — and only then rebase it onto `origin/main`. A stale sweep branch verifies stale code and may lack task files that landed on `main` after it was cut, and one that lacks what another session pushed overwrites that work at the next push. Stop and ask if the local branch has diverged from `origin/task-sweep` or the rebase conflicts.
-  A branch that rebase moved no longer fast-forwards `origin/task-sweep`, so its next push is a leased one: under `push` or `pr`, `reap-tasks` makes it without asking (*Publishing the result*, step 3), and otherwise tell the user it needs `git push --force-with-lease=task-sweep --force-if-includes origin task-sweep`.
+  A branch that the rebase moved may no longer fast-forward `origin/task-sweep`, and its plain push is then refused: under `push` or `pr`, `reap-tasks` answers that with a leased push, without asking (*Publishing the result*, step 3), and otherwise tell the user that a push refused that way needs `git push --force-with-lease=task-sweep --force-if-includes origin task-sweep`.
 - If it does not exist, ask the user where to commit the reap, offering to cut a new `task-sweep` off `origin/main`, and check out the result.
 
 Those cases are the happy path.
