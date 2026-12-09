@@ -152,25 +152,28 @@ Skip this step only if the user has explicitly asked not to commit.
 
 ### Publishing the result
 
-This section applies only when the invocation carries `push` or `pr`, and only once the commit above is made.
-`push` publishes the branch the reap committed on, and `pr` does that and sees to it that the branch has an open pull request.
+This section applies only when the invocation carries `push` or `pr`, and it comes after the commit step above whether or not this run had anything to commit.
+Where the user asked not to commit, publish nothing and say so: the reap is not on the branch to go out with it.
+`push` publishes the branch the reap commits on, and `pr` does that and sees to it that the branch has an open pull request.
 Where the branch already has one, the two words mean the same thing, and neither ever opens a second.
 
 What gets published is the branch, not this run's commit alone: other commits have often landed on a sweep branch since it was last pushed, and they go out with the reap.
 Where the branch holds nothing its remote copy lacks, there is nothing to push and so no title or description to edit first: the summary says so, and `pr` still opens a pull request where step 1 finds none.
-On the repository's default branch, or with no branch checked out, publish nothing: there is no head to open a pull request from, and a push would land the reap unreviewed.
-Leave the commit local and say so, asking first only where the user can answer and may have meant it.
+On the repository's default branch, or with no branch checked out, there is no head to open a pull request from, and a push would land the reap unreviewed: leave the commit local and say so.
+The one exception is `push` on the default branch where the user can answer: ask whether a direct push is meant, and push only on a yes.
 Publishing is the orchestrator's alone, as the commit is: no verification subagent pushes or touches a pull request.
 
-1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName`.
+1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName,isCrossRepository`.
+   `--head` matches the branch name alone, so a fork's pull request from a branch of the same name comes back too: only one whose `isCrossRepository` is false is this branch's.
+   Where there are several of those, report them and publish nothing.
 2. **Where there is one, bring its title and description up to date before pushing.**
    Read what the pull request will show once the push lands, the log and diff of the whole branch against the pull request's base, and hold the title and description against it.
    A reviewer who finds a change the description does not account for raises it, so every kind of content the branch carries is accounted for: what this reap and any earlier one archived, the follow-ups they queued, and whatever else was committed there, such as new task files or spec edits.
    Revise rather than replace: keep what still holds and anything a person wrote there, and edit only where the text no longer describes the branch (`gh pr edit <pr-url>`, with `--title` or `--body-file`).
    Make that edit first and the push second.
    On many repositories an edit starts fewer or other CI lanes than a push does, duplicate runs are cancelled, and a pull request shows only its latest run, so the push has to come last for that run to be the one that tested the branch.
-3. **Push the branch:** `git push`, or `git push -u origin <branch>` where it has no upstream yet.
-   Where the caller handed over the remote tip the branch was built on, push with `git push --force-with-lease=<branch>:<that tip>` instead, which is what a branch the caller rebased needs and what refuses the push when anything else landed on the remote in the meantime.
+3. **Push the branch:** `git push -u origin <branch>`, naming the remote and the branch because a fresh branch may have no upstream, or track the default branch.
+   Where the caller handed over the remote tip the branch was built on, push with `git push --force-with-lease=<branch>:<that tip> origin <branch>` instead, which is what a branch the caller rebased needs and what refuses the push when anything else landed on the remote in the meantime.
    Force no other push, and never with a bare `--force`.
    A push the remote refuses is reported with what it said and left there: an edit already made in step 2 stands, and reconciling the branch is the user's call.
 4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <default branch> --head <branch>`, with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
