@@ -162,7 +162,7 @@ Where the branch holds nothing its remote copy lacks, there is nothing to push a
 On the repository's default branch, or with no branch checked out, there is no head to open a pull request from, and a push would land the reap unreviewed: leave the commit local and say so.
 The one exception is `push` on the default branch where the user can answer: ask whether a direct push is meant, and push only on a yes.
 Step 4 opens a pull request only for a branch pushed to the repository the pull request opens in, the one `gh repo view --json nameWithOwner` names, which is where a sweep branch ordinarily lives.
-Where `origin` is another repository, as in a checkout of a fork whose pull requests go to its parent, steps 1 to 3 run as written, and where step 4 would open a pull request it opens none and the summary says that the branch is on `origin` and that opening its pull request is left to the user.
+Where `origin` is another repository, as in a checkout of a fork whose pull requests go to its parent, steps 1 to 3 run as written, and where step 4 would otherwise open a pull request, it opens none and the summary says that the branch is on `origin` and that opening its pull request is left to the user.
 Publishing is the orchestrator's alone, as the commit is: no verification subagent pushes or touches a pull request.
 
 1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName,headRepositoryOwner`.
