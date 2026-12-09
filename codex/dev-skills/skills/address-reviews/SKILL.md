@@ -52,7 +52,7 @@ Parsing is **lenient** — accept commas, `&`, `#` prefixes, and free word order
 | `push` | Passed through to every passing entry's publisher with `address-review`'s meaning: publish in full, but **ping no reviewer**. Use it to publish the batch quietly, without summoning fresh review rounds. |
 | `rebase on top of <target>` | Rebase every entry onto **this** target — a branch name or an exact commit — instead of onto each entry's own base ref; a stacked dependent still goes onto its **parent's new tip**. Read `rebase-arguments.md` first, per the stub below. |
 | `no-rebase` | **Do not rebase** — you run neither of the two rebase points for any entry, so each branch is addressed and published on the base it already sits on. It is per-invocation; a single entry sits out only because the invocation prose said so. Read `rebase-arguments.md` first, per the stub below. |
-| `peer-opinions=off` | Disable the best-effort `claude` disposition review for the whole batch. It is on by default, including in hands-off mode. |
+| `peer-opinions=off` | Disable the best-effort peer disposition reviews for the whole batch: the `claude` peer and `review-cycle`'s optional second peer, Muse. They are on by default, including in hands-off mode. |
 | `ping-codex` | Passed through to each publisher with `address-review`'s meaning: a dedicated `@codex review` comment after a real push. Implies `push`. |
 | `ping-claude` | Passed through likewise: a dedicated `@claude review` comment after a real push. Implies `push`. |
 | `ping-copilot` | Passed through likewise: a Copilot review request after a real push. Implies `push`. |
@@ -153,8 +153,8 @@ In brief, all idempotent:
    An `orphan=` line names a leftover directory under the base that holds content and no registered worktree, and a `quarantined=` line one that `wt-bootstrap` moved aside: the script deleted neither, so name each in the final summary and never remove one yourself.
 2. **Confirm GitHub API access.**
    `gh auth status` must succeed for every run because each subagent must read review threads (the `git ls-remote` probe checks git remote access, not the API).
-3. **Preflight the peer once for the batch, unless `peer-opinions=off`,** in this main working tree, per the `review-cycle` skill's peer preflight.
-   Never repeat the probe inside entries.
+3. **Preflight every peer once for the batch, unless `peer-opinions=off`,** in this main working tree, per the `review-cycle` skill's peer preflight: `peer.sh preflight --provider claude`, and `--provider muse` for the optional second peer.
+   Never repeat the probes inside entries.
    Unavailability does not block the batch; retain its reason for one final-summary note.
 4. **`git fetch origin`** to refresh remote-tracking refs.
    This updates `origin/*` only — it never moves a local branch or rewrites a worktree — so it is safe for branch entries (which work the local ref regardless) and keeps `origin/*` roughly current for orientation.
@@ -319,7 +319,7 @@ Either condition failing means redrive or resume that entry, never silent adopti
 
 ### Phase B — fresh review
 
-Spawn one fresh `explorer` Reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch a `claude` peer unless disabled or unavailable.
+Spawn one fresh `explorer` Reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch a `claude` peer, and the Muse second peer beside it, each unless disabled or unavailable.
 Complete every required fix-up and re-review in that wave before releasing dependents into Phase A, so an ordinary parent fix-up changes the tip that dependents are later pinned to rather than leaving already-reviewed dependents on the old tip; a parent tip changed again by a later rerun goes through **Descendant invalidation** above.
 Give it the verbatim review items and proposed dispositions from that PR's packet, its **pinned** effective review base (the OID that entry's latest rebase landed on, from the packet — or, where no rebase ran for it, the effective base you pinned for it at setup by the rule above — the invocation-named target's own pinned OID on a `no-rebase` batch where the invocation named one, else the commit its `baseRefName` resolved to; never `origin/<base>` or a bare `baseRefName`), branch, and worktree path — never the fixer's reasoning.
 Use `address-review` step 6's reviewer contract.

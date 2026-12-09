@@ -35,7 +35,7 @@ Trust yourself to extract intent, then sanity-check against the PR.
 | `no-push` | **Local-only run** — make commits, but perform no PR-side communication: no push, no replies/resolves, no summary comment, no ping. It makes **exactly one** PR write, the single documented exception: the disposition record comment of "The durable disposition record" below. The final report still captures every disposition so a later push turn can replay it. |
 | `push` | Push the branch to the PR's head ref and perform all PR-side communication (replies, resolves, summary comment) — but **ping no reviewer**. Use it to publish fixes quietly, without summoning a fresh review round. |
 | `hands-off` | Run with no user interaction — best-effort to completion, documenting every skipped/blocked item in the final report. See "Hands-off mode". Typically how a parallel review orchestrator invokes this skill in a subagent. |
-| `peer-opinions=off` | Disable the best-effort `codex` second opinion for this run. By default it runs beside every fresh Reviewer round while the peer remains available. |
+| `peer-opinions=off` | Disable every best-effort peer second opinion for this run: the `codex` peer and `review-cycle`'s optional second peer, Muse. By default each runs beside every fresh Reviewer round while it remains available. |
 | `ping-codex` | After a push that advances the PR branch, post a dedicated top-level `@codex review` comment to summon a fresh review round. |
 | `ping-claude` | After a push that advances the PR branch, post a dedicated top-level `@claude review` comment. |
 | `ping-copilot` | After a push that advances the PR branch, request a fresh Copilot review (a reviewer request; needs gh ≥ 2.88.0) — **never** an `@copilot review` comment, which drives Copilot's coding agent (it can start editing the branch) rather than its reviewer. |
@@ -136,16 +136,17 @@ A run that halts instead — a blocker, an unresolved conflict, a failed publica
 ## Architecture
 
 At top level, address ordinary feedback **inline** and delegate only large or independent rework — plus every rebase, which is delegated whatever its size.
-Then hand verification to a **fresh, independent reviewer subagent** and, by default, an independent best-effort `codex` peer.
+Then hand verification to a **fresh, independent reviewer subagent** and, by default, the independent best-effort peers this container has ready: `codex`, and `review-cycle`'s optional second peer, Muse.
 
-Three top-level subagent roles — all spawned via the `Agent` tool with `subagent_type: "general-purpose"` — plus a best-effort peer, spawned the same way to run its CLI:
+Three top-level subagent roles — all spawned via the `Agent` tool with `subagent_type: "general-purpose"` — plus the best-effort peers, each spawned the same way to run its CLI:
 
 - **Fixer** (optional) — handles a large, multi-file, or exploratory fix for one or more related comments.
   Skip it for small surgical fixes you can do directly.
 - **Reviewer** (default before any push) — a fresh-eyes agent that receives every unresolved thread, standalone item, and gathered CI lane verbatim, plus the proposed disposition labels, but **not** your implementation reasoning; it independently confirms that each disposition is sound in the committed code and performs a quality pass on the changed files.
   This is the `review-cycle` skill's Reviewer role.
-- **Peer (`codex`, best-effort)** — the `review-cycle` skill's cross-harness peer step: a read-only CLI review launched beside the Reviewer with the same disposition context but no implementation reasoning.
+- **Peers (`codex`, and Muse where available; best-effort)** — the `review-cycle` skill's cross-harness peer step: a read-only CLI review launched beside the Reviewer with the same disposition context but no implementation reasoning, one per peer whose preflight answered `available` or `deferred`.
   Read *The peer step* there before the first peer launch: every rule it states binds here whole, later additions included; a coherent, grounded finding is first-class.
+  Read it to its end, since the optional second peer is defined after the first one's launch rules.
 - **Rebaser** (default, once per rebase point that is not a proved no-op) — a fresh subagent that performs one of step 2's rebase points under `review-cycle` → "The delegated rebase step", and hands back the pinned effective base, the before/after tips, and any halt.
   It is the only role here that rewrites history, and it is never also the fixer.
   In `delegated-fix` the role belongs to the batch orchestrator rather than to this run, for the reasons "Delegated modes for the worktree orchestrator" gives.
@@ -155,7 +156,7 @@ Three top-level subagent roles — all spawned via the `Agent` tool with `subage
 > The invariant is about committed state, not turn structure: **never spawn the reviewer until the fixer's commits are on disk.**
 > A reviewer racing an unfinished fixer scopes its diff against a half-written branch, sees nothing, and falsely reports "no changes" — shipping the work unverified.
 > An `Agent` call may return immediately with a background task id and deliver its result as a later notification, so wait for that completion notification, then spawn the next; keeping two checkout-dependent agents out of the same turn or parallel tool block is a **proxy** for the invariant — sufficient where spawns are synchronous, and neither sufficient nor necessary where they are not.
-> The sole concurrency exception is the examination-only `codex` peer launched beside the Reviewer after the tree is clean and committed: two readers are safe, while the Reviewer alone owns build/typecheck execution.
+> The sole concurrency exception is the examination-only peers, `codex` and Muse, launched beside the Reviewer after the tree is clean and committed: readers are safe side by side, while the Reviewer alone owns build/typecheck execution.
 > This overrides the harness's general "batch independent calls" guidance for every other pair.
 >
 > Fix-up and re-review spawns follow the `review-cycle` skill's fresh-spawn rule — always a fresh `Agent` spawn, never a "continued" prior agent (ignore any `SendMessage` continuation footer; this harness does not expose that tool).
@@ -195,8 +196,8 @@ A subagent that may need to verify something in a way that could change state is
    Without it you cannot read threads, reply, resolve, or comment.
 3. **Record the starting branch and tip SHA** so you can describe exactly what changed in the final report and recover if needed.
    In worktree mode this records where the main checkout stood at invocation, which the run then leaves alone — it is not something to restore, and by the end it may no longer be true.
-4. **Preflight the peer once for a standalone run, unless `peer-opinions=off`,** per the `review-cycle` skill's peer preflight.
-   Skip this probe in `delegated-fix` and `publish-reviewed`: `address-reviews` preflights once in its shared bootstrap and supplies the peer outcome.
+4. **Preflight every peer once for a standalone run, unless `peer-opinions=off`,** per the `review-cycle` skill's peer preflight: `peer.sh preflight --provider codex`, and `--provider muse` for the optional second peer.
+   Skip these probes in `delegated-fix` and `publish-reviewed`: `address-reviews` preflights once in its shared bootstrap and supplies the peer outcomes.
 
 ### Step 1 — Resolve and verify the PR
 
@@ -376,9 +377,9 @@ Perform the fixes directly, leave the worktree clean with all intended changes c
 ### Step 6 — Verify with a fresh reviewer
 
 Once fixes are committed and the worktree is clean, run the `review-cycle` skill's verification loop on this branch (artifact type `code`).
-Its roles — the fresh Reviewer spawn and the best-effort `codex` peer launched beside it — are defined there and are not restated here.
+Its roles — the fresh Reviewer spawn and the best-effort peers launched beside it, `codex` and Muse where available — are defined there and are not restated here.
 Every rule that skill states under *The peer step* and *The loop and its gates* binds this run whole, later additions included; the no-latched-flags rule applies to whatever this run carries into step 8's report and the Summary comment.
-The peer preflight outcome from step 0 and `peer-opinions=off` carry into the cycle.
+The peer preflight outcomes from step 0 and `peer-opinions=off` carry into the cycle.
 
 This skill's deltas on the cycle:
 
