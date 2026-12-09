@@ -179,7 +179,7 @@ Publishing is the orchestrator's alone, as the commit is: no verification subage
    That push goes through only where the remote tip is a commit this checkout's branch held before it was rewritten, so it replaces an older copy of the same work and nothing else.
    Where it is refused too, the remote holds commits this branch never included: stop, report the remote tip, and ask the user how to reconcile where they can answer, and otherwise leave the branch unpushed and say so.
    Never push with a bare `--force`, and an edit already made in step 2 stands whatever became of the push.
-4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <default branch> --head <branch>`, with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
+4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <base> --head <branch>`, the base being the ref the branch builds on (the default branch for a sweep branch, its parent for a stacked one), with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
    Read back the pull request it printed (`gh pr view <pr-url> --json baseRefName`) and require the base you intended.
    Under `push` alone a branch with no pull request is pushed and nothing more.
 
