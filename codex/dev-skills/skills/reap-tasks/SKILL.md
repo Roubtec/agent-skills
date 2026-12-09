@@ -161,6 +161,8 @@ What gets published is the branch, not this run's commit alone: other commits ha
 Where the branch holds nothing its remote copy lacks, there is nothing to push and so no title or description to edit first: the summary says so, and `pr` still opens a pull request where step 1 finds none.
 On the repository's default branch, or with no branch checked out, there is no head to open a pull request from, and a push would land the reap unreviewed: leave the commit local and say so.
 The one exception is `push` on the default branch where the user can answer: ask whether a direct push is meant, and push only on a yes.
+Step 4 opens a pull request only for a branch pushed to the repository the pull request opens in, the one `gh repo view --json nameWithOwner` names, which is where a sweep branch ordinarily lives.
+Where `origin` is another repository, as in a checkout of a fork whose pull requests go to its parent, steps 1 to 3 run as written and step 4 opens nothing: the summary says that the branch is pushed and that opening its pull request is left to the user.
 Publishing is the orchestrator's alone, as the commit is: no verification subagent pushes or touches a pull request.
 
 1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName,headRepositoryOwner`.
@@ -177,7 +179,6 @@ Publishing is the orchestrator's alone, as the commit is: no verification subage
    Force no other push, and never with a bare `--force`.
    A push the remote refuses is reported with what it said and left there: an edit already made in step 2 stands, and reconciling the branch is the user's call.
 4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <default branch> --head <branch>`, with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
-   Where `origin` is a fork, give the head as `<its owner>:<branch>`, because a bare branch name is looked up in the repository the pull request opens against.
    Read back the pull request it printed (`gh pr view <pr-url> --json baseRefName`) and require the base you intended.
    Under `push` alone a branch with no pull request is pushed and nothing more.
 
