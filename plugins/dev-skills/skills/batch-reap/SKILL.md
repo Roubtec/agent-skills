@@ -7,7 +7,7 @@ description: Delivered tasks need to be found in repo history, since a given poi
 
 Find the point in repo history to start reaping from, derive the task numbers delivered since then, prepare the branch the reap commits on, then hand the list to `reap-tasks`.
 
-**Arguments:** `[a commit SHA, branch or tag name, merged PR number, or any clear indication of the point in repo history to start reaping from] [hands-off]` — both optional, see *Automatic candidate identification* and *Hands-off mode*.
+**Arguments:** `[a commit SHA, branch or tag name, merged PR number, or any clear indication of the point in repo history to start reaping from] [hands-off] [push] [pr]` — all optional, see *Automatic candidate identification*, *Hands-off mode*, and *Triggering the reap* for the two that publish.
 
 Explicit Claude Code invocation uses `/dev-skills:batch-reap`; natural-language equivalents are fine.
 
@@ -69,12 +69,13 @@ Confirm with the user if there is any ambiguity.
 
 ## Preparing the branch
 
-An empty candidate list ends the run here: report that nothing delivered since the starting point is left to reap, and stop without touching a branch.
+An empty candidate list ends the run here: report that nothing delivered since the starting point is left to reap, and stop without touching a branch or publishing one, whatever `push` or `pr` asked for.
 `reap-tasks` invoked with no argument sweeps the whole active task inventory, so an empty list must never reach the handoff.
 
 `reap-tasks` commits on the currently checked-out branch and verifies against the checked-out tree, so the sweep branch has to be checked out and current before the handoff.
 
-- If `origin/task-sweep` exists, check out a local `task-sweep` that carries everything on it — a new tracking branch, or an existing local one brought up with `git merge --ff-only origin/task-sweep`, which keeps unpushed local commits and refuses a diverged branch — and only then rebase it onto `origin/main`. A stale sweep branch verifies stale code and may lack task files that landed on `main` after it was cut, and one that lacks what another session pushed overwrites that work at the next push. Stop and ask if the local branch has diverged from `origin/task-sweep` or the rebase conflicts. Tell the user the push will need `--force-with-lease=task-sweep:<the origin/task-sweep tip this run built on>`: pinned to that tip, the push is refused when anything landed on the remote branch in the meantime, which a bare lease no longer notices once a later fetch has moved the tracking ref.
+- If `origin/task-sweep` exists, check out a local `task-sweep` that carries everything on it — a new tracking branch, or an existing local one brought up with `git merge --ff-only origin/task-sweep`, which keeps unpushed local commits and refuses a diverged branch — and only then rebase it onto `origin/main`. A stale sweep branch verifies stale code and may lack task files that landed on `main` after it was cut, and one that lacks what another session pushed overwrites that work at the next push. Stop and ask if the local branch has diverged from `origin/task-sweep` or the rebase conflicts.
+  A branch that the rebase moved may no longer fast-forward `origin/task-sweep`, and its plain push is then refused: under `push` or `pr`, `reap-tasks` answers that with a leased push, without asking (*Publishing the result*, step 3), and otherwise tell the user that a push refused that way needs `git push --force-with-lease=task-sweep --force-if-includes origin task-sweep`.
 - If it does not exist, ask the user where to commit the reap, offering to cut a new `task-sweep` off `origin/main`, and check out the result.
 
 Those cases are the happy path.
@@ -91,6 +92,8 @@ Carry every such decision into the summary, and pass the mode through to `reap-t
 Emit the prepared candidate list to the user for information and transparency.
 
 Invoke `/dev-skills:reap-tasks` with the candidate list (task numbers or task-file paths) as its argument, passing `hands-off` through when this run is hands-off.
+Pass `push` or `pr` through too when this run was given one.
 `reap-tasks` may reach out to the user for answers or confirmations, so hand off to it interactively (unless this run is hands-off).
 
-The job of `batch-reap` is done once `reap-tasks` has been triggered; pushing the sweep branch and opening or updating its PR stays with the user.
+The job of `batch-reap` is done once `reap-tasks` has been triggered.
+Without `push` or `pr`, both skills stop at the commit, and pushing the sweep branch and opening or updating its PR stays with the user; with either, that is `reap-tasks`' *Publishing the result*.
