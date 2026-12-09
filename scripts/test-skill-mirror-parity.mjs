@@ -42,7 +42,7 @@
 //
 // Neighbouring suites pin CLAUSES and stay untouched by this one:
 // `test-identify-tasks-contract.mjs` asserts byte identity for `identify-tasks`
-// and, one Claude-only sentence apart, each consumer's preflight block,
+// and, apart from one Claude-only sentence, each consumer's preflight block,
 // `test-skill-worktree-base-exclude.mjs` for three named steps, and
 // `test-subagent-destroy-boundary.mjs` censuses specific clauses. None of them
 // notices a whole step or section appearing on one side only, which is exactly
