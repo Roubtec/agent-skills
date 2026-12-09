@@ -163,11 +163,11 @@ On the repository's default branch, or with no branch checked out, there is no h
 The one exception is `push` on the default branch where the user can answer: ask whether a direct push is meant, and push only on a yes.
 Publishing is the orchestrator's alone, as the commit is: no verification subagent pushes or touches a pull request.
 
-1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName,isCrossRepository`.
-   `--head` matches the branch name alone, so a fork's pull request from a branch of the same name comes back too: only one whose `isCrossRepository` is false is this branch's.
+1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName,headRepositoryOwner`.
+   `--head` matches the branch name alone, so a pull request from a same-named branch in another repository comes back too: only one whose `headRepositoryOwner.login` is the owner of `origin`, the remote step 3 pushes to, is this branch's.
    Where there are several of those, report them and publish nothing.
 2. **Where there is one, bring its title and description up to date before pushing.**
-   Read what the pull request will show once the push lands, the log and diff of the whole branch against the pull request's base, and hold the title and description against it.
+   Read what the pull request will show once the push lands (the log and diff of the whole branch against the pull request's base), and hold the title and description against it.
    A reviewer who finds a change the description does not account for raises it, so every kind of content the branch carries is accounted for: what this reap and any earlier one archived, the follow-ups they queued, and whatever else was committed there, such as new task files or spec edits.
    Revise rather than replace: keep what still holds and anything a person wrote there, and edit only where the text no longer describes the branch (`gh pr edit <pr-url>`, with `--title` or `--body-file`).
    Make that edit first and the push second.
@@ -177,6 +177,7 @@ Publishing is the orchestrator's alone, as the commit is: no verification subage
    Force no other push, and never with a bare `--force`.
    A push the remote refuses is reported with what it said and left there: an edit already made in step 2 stands, and reconciling the branch is the user's call.
 4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <default branch> --head <branch>`, with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
+   Where `origin` is a fork, give the head as `<its owner>:<branch>`, because a bare branch name is looked up in the repository the pull request opens against.
    Read back the pull request it printed (`gh pr view <pr-url> --json baseRefName`) and require the base you intended.
    Under `push` alone a branch with no pull request is pushed and nothing more.
 
