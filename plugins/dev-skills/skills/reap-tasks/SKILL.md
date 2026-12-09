@@ -5,7 +5,7 @@ description: Delivered task files need to be checked against the codebase and cl
 
 Reap the specified task files by checking them against the current state of the codebase and determining whether each task has been delivered satisfactorily.
 
-**Arguments:** `<mixed-list of task numbers, task-file paths, and globs to reap>`
+**Arguments:** `<mixed-list of task numbers, task-file paths, and globs to reap> [push] [pr]` — the last two are optional and say how far to publish the result, see *Publishing the result*.
 
 ## Task-pointer preflight
 
@@ -147,8 +147,35 @@ When grouping small items into a single follow-up task, structure it as:
 ### Committing the result
 
 Once every reaped task has been resolved (moved into `done/` and/or replaced by a follow-up file), commit the changes locally with a single descriptive commit message that summarises what was archived and what follow-ups were created.
-Do **not** push — leave that to the user.
+Do **not** push unless the invocation says `push` or `pr`: committing is where a reap ends by default, and the push is the user's.
 Skip this step only if the user has explicitly asked not to commit.
+
+### Publishing the result
+
+This section applies only when the invocation carries `push` or `pr`, and only once the commit above is made.
+`push` publishes the branch the reap committed on, and `pr` does that and sees to it that the branch has an open pull request.
+Where the branch already has one, the two words mean the same thing, and neither ever opens a second.
+
+What gets published is the branch, not this run's commit alone: other commits have often landed on a sweep branch since it was last pushed, and they go out with the reap.
+Where the branch holds nothing its remote copy lacks, there is nothing to push and so no title or description to edit first: the summary says so, and `pr` still opens a pull request where step 1 finds none.
+On the repository's default branch, or with no branch checked out, publish nothing: there is no head to open a pull request from, and a push would land the reap unreviewed.
+Leave the commit local and say so, asking first only where the user can answer and may have meant it.
+Publishing is the orchestrator's alone, as the commit is: no verification subagent pushes or touches a pull request.
+
+1. **Look for the branch's open pull request:** `gh pr list --head <branch> --state open --json number,url,title,body,baseRefName`.
+2. **Where there is one, bring its title and description up to date before pushing.**
+   Read what the pull request will show once the push lands, the log and diff of the whole branch against the pull request's base, and hold the title and description against it.
+   A reviewer who finds a change the description does not account for raises it, so every kind of content the branch carries is accounted for: what this reap and any earlier one archived, the follow-ups they queued, and whatever else was committed there, such as new task files or spec edits.
+   Revise rather than replace: keep what still holds and anything a person wrote there, and edit only where the text no longer describes the branch (`gh pr edit <pr-url>`, with `--title` or `--body-file`).
+   Make that edit first and the push second.
+   On many repositories an edit starts fewer or other CI lanes than a push does, duplicate runs are cancelled, and a pull request shows only its latest run, so the push has to come last for that run to be the one that tested the branch.
+3. **Push the branch:** `git push`, or `git push -u origin <branch>` where it has no upstream yet.
+   Where the caller handed over the remote tip the branch was built on, push with `git push --force-with-lease=<branch>:<that tip>` instead, which is what a branch the caller rebased needs and what refuses the push when anything else landed on the remote in the meantime.
+   Force no other push, and never with a bare `--force`.
+   A push the remote refuses is reported with what it said and left there: an edit already made in step 2 stands, and reconciling the branch is the user's call.
+4. **With `pr`, where step 1 found none, open one** once the push has landed: `gh pr create --base <default branch> --head <branch>`, with a title and description that account for the whole branch as step 2 reads it, opened ready for review unless the repository's own conventions say otherwise.
+   Read back the pull request it printed (`gh pr view <pr-url> --json baseRefName`) and require the base you intended.
+   Under `push` alone a branch with no pull request is pushed and nothing more.
 
 ## Acceptance standards
 
@@ -167,4 +194,5 @@ After reaping all tasks, provide a clear summary to the user:
 - Which tasks were closed (satisfied and moved into `done/`).
 - Which tasks produced follow-up work, with a brief description of what remains.
 - Which build and test evidence the sweep rested on, and anything that was run locally and why.
+- With `push` or `pr`: what was pushed, the pull request's URL and whether it was opened or had its title or description edited, or why nothing was published.
 - Any observations that fall outside the reaped tasks but are worth flagging.
