@@ -139,7 +139,7 @@ Deltas for this skill:
 
 Then publish the change without asking again, a decision that writes code once that cycle has passed and one that only records intent once its edit is committed: the maintainer's answer to the item is the authorization, so unless it said to hold the change back, push the branch that owns the change and open the pull request, against the ref its branch builds on, where the chosen option called for one.
 Where the remote refuses that push as not a fast-forward, as it does for a branch rebased since its last push, in this run or before it, then on any branch but the default one fetch it (`git fetch origin <branch>`) and push with `git push --force-with-lease=<branch> --force-if-includes origin <branch>`, still without asking: that push goes through only where the remote tip is a commit the local branch held before it was rewritten, so it replaces nothing this checkout has not already seen.
-Keep the question for what that answer did not decide — a merge, a push to the default branch, deleting a branch or ref — and for a leased push that is refused too: stop there, report what the remote said, ask how to reconcile, and never answer it with a bare `--force`.
+Keep the question for what that answer did not decide — a merge, a push to the default branch, deleting a branch or ref — and for a leased push that is refused too: stop there, report what the push said, ask how to proceed, and never answer it with a bare `--force`.
 
 Keep a per-item ledger: the decision, where it landed (file/commit/record, and the branch or pull request it was published to), or how the item was refined.
 
