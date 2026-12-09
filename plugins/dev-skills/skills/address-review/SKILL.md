@@ -412,6 +412,11 @@ Publication runs in the working location: the re-check, the resolved push remote
 
 **Which repository every command below addresses: the one the PR is in**, written out literally as `--repo <owner>/<repo>` from the PR's own URL rather than left to default.
 
+**Edit the PR's title or description before the push, not after it.**
+Where this run changed what either should say — an assumption the fixes overturned, a maintainer call now on record — make that edit first (`gh pr edit <N> --repo <owner>/<repo>`, with `--title` or `--body-file`), then push.
+On many repositories an edit starts fewer or other CI lanes than a push does, duplicate runs are cancelled, and a PR shows only its latest run, so the push has to come last for that run to be the one that tested the code.
+This is a preference wherever practical, never a gate: a push that then stops is reported as it would be anyway, with the edit already made, and the Summary comment may land whenever, since a comment ordinarily starts no run.
+
 1. **Re-check and push:** run `pr-branch.sh push --repo <owner>/<repo> --pr <N> --expect <headRefOid>`, naming the head step 1 reconciled against.
 
 2. **Read its outcome:**
@@ -510,7 +515,7 @@ Reach the orchestrator if you can, but otherwise drive to a best-effort completi
 
 ## GitHub API recipes
 
-Every PR write goes through a helper beside this file, which names the repository and the PR itself; what a run still calls by hand are reads.
+Every PR write but step 7's title-or-description edit goes through a helper beside this file, which names the repository and the PR itself; what a run otherwise calls by hand are reads.
 Qualify each with the `<owner>/<repo>` of the PR's own URL (`repos/<owner>/<repo>/…`, `--repo <owner>/<repo>`) rather than letting it default to whatever repository the directory resolves to, which is also what `gh api`'s `{owner}`/`{repo}` expand to.
 
 **Read context:** `gh pr view NUMBER --repo <owner>/<repo> --json reviews,comments,headRefName,headRefOid,isCrossRepository,baseRefName,url,state` and `gh api --paginate repos/<owner>/<repo>/issues/NUMBER/comments`.
