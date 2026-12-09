@@ -213,6 +213,8 @@ So weight a hardening change by whether an accident can reach it. A divergence a
 
 This weights hardening findings; it is not licence to wave through defects. A commit landing on the wrong branch, a step reported as done that never ran, a helper claiming a guarantee it does not deliver — those *are* the accidents this posture is about, and they stay findings at full weight however small the diff that fixes them.
 
+The same posture decides when a skill asks before it publishes. New commits on a branch and a new pull request are additive, and can be amended, rejected, closed or deleted afterwards; a rebased branch goes out under a `--force-with-lease` that the skill either pins to the remote commit it built on or pairs with `--force-if-includes`, and each refuses a push that would overwrite work the local branch has not seen. So once work has been decided and has passed the review its skill requires, a skill publishes it and reports what it published rather than closing on a confirmation question, and it asks about what the decision did not cover: a merge, a push to the default branch, deleting a branch or ref, and how to reconcile a remote branch the lease refused to overwrite, which a bare `--force` never answers. A skill whose contract is that it never pushes is not asking a question, and stays as it is.
+
 We are in the business of making a hammer, not of making sure the hammer cannot bump a finger belonging to someone trying very hard to bump it.
 
 ## Contributing

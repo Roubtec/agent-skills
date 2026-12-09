@@ -9,7 +9,7 @@ Put the human in the loop on a **batch of decisions**, served **one at a time**.
 Any non-trivial process — addressing a review, executing a plan, untangling a migration, or coordinating an operational change — can produce forks where several legitimate paths exist and only the maintainer can pick.
 This skill takes that pile of contentious calls and, instead of dumping them or guessing, presents each as a tight, grounded brief, captures the decision, then applies it.
 
-The agent does the unattended part (research, grounding, an adjacent-invariant audit, and once a call is locked, the implementation); the **human makes every judgment call**.
+The agent does the unattended part (research, grounding, an adjacent-invariant audit, and once a call is locked, the implementation and its publication); the **human makes every judgment call**.
 The agent only recommends.
 
 Explicit Codex invocation uses `$resolve-open-questions`; natural-language equivalents are fine.
@@ -38,7 +38,7 @@ Where `address-review`, `address-reviews`, and batch executors *document and sto
   **Re-derive** the work-list from that source (for the review case, see the review layer), then proceed identically.
 
 Optional trailing flags, honored only by the review layer's apply phase for items chosen to fix now, mirror the review skills: `push` and `ping-codex` / `ping-claude` / `ping-copilot` / `ping-contributing` (re-request bot review after the follow-up push).
-This is a **fully interactive** skill, so it does **not** assume publication: even for a fix-now item it **asks the maintainer to confirm before pushing and before editing any review threads** (the flags merely pre-answer that prompt).
+This is a **fully interactive** skill, and the maintainer's answer to an item is what authorizes publishing it: a fix-now item is pushed, and its thread reply and Summary comment posted, with no closing question, so `push` merely names that default and a run pings no reviewer unless a `ping-*` flag asks.
 Each `ping-*` flag, when supplied, means what the `address-review` skill's argument table says, and the re-request itself is made by `ping.sh` in that skill's folder, a sibling of this one: `ping.sh --repo <owner>/<repo> --pr <N> <codex|claude|copilot>…`, run by its absolute path.
 It summons each reviewer by its own action and answers one line per reviewer; report any it did not summon, and never issue an `unconfirmed` request again or post an `@copilot review` comment in its place.
 
@@ -137,15 +137,19 @@ The mechanics depend on the kind of item:
   Hand it the path any of that output must land in — namespaced by the item, or created with `mktemp -d` — never a fixed shared scratchpad name, because one session's agents share that directory.
   Never leave the choice to the subagent.
 
-For **every code-writing decision**, run a scoped `review-cycle` on the applied decision's diff (artifact type: decision) before recording the item as applied or offering the change for delivery.
+For **every code-writing decision**, run a scoped `review-cycle` on the applied decision's diff (artifact type: decision) before recording the item as applied or publishing the change.
 Every rule that skill states under *The peer step* and *The loop and its gates* binds here whole, later additions included.
 Deltas for this skill:
 
 - The cycle's work item is the locked decision verbatim with its commit range; its reviewer verifies the diff implements exactly the locked option and nothing beyond it, under whatever verification the repo expects.
 - When a dispute is a judgment call rather than a factual claim, prefer surfacing the peer finding verbatim in the item's brief for the maintainer to decide instead of spending more subagent rounds.
-- Do not record the item as applied or offer the change for delivery unless the cycle passed with no grounded peer finding on that item left unaddressed.
+- Do not record the item as applied or publish the change unless the cycle passed with no grounded peer finding on that item left unaddressed.
 
-Keep a per-item ledger: the decision, where it landed (file/commit/record), or how the item was refined.
+Then publish the change without asking again, a decision that writes code once that cycle has passed and one that only records intent once its edit is committed: the maintainer's answer to the item is the authorization, so unless it said to hold the change back, push the branch that owns the change and open the pull request, against the ref its branch builds on, where the chosen option called for one.
+Where the remote refuses that push as not a fast-forward, as it does for a branch rebased since its last push, in this run or before it, then on any branch but the default one fetch the remote branch that push was aimed at and repeat the same push with `--force-with-lease=<that branch's name> --force-if-includes` added, still without asking: that push goes through only where the remote tip is a commit the local branch held before it was rewritten, so it replaces nothing this checkout has not already seen.
+Keep the question for what that answer did not decide — a merge, a push to the default branch, deleting a branch or ref — and for a leased push that is refused too: stop there, report what the push said, ask how to proceed, and never answer it with a bare `--force`.
+
+Keep a per-item ledger: the decision, where it landed (file/commit/record, and the branch or pull request it was published to), or how the item was refined.
 
 ## Subagent destroy boundary
 
@@ -230,8 +234,8 @@ In **pointed mode** for review work, re-derive these: for each PR read its commi
   Archiving inside the *same* commit/PR is deliberate, not a violation of `tasks/AGENTS.md`'s "move to `done/` after merge" rule (where the repo follows the `tasks/` convention): a fix-now item pulled into another PR's scope has **no branch of its own**.
   That is distinct from a task **selected for its own implementation**, which stays in `tasks/` for a final review under the one-task-one-branch model.
 - Run the core code-writing review/peer loop above in each implementation worktree.
-  Its delivery gate additionally means: do not reply to a review thread, update a task file, or offer the change for publication while any grounded peer finding on that item remains unaddressed.
-- **Publish** each passing change *only after the maintainer confirms the push* — this interactive skill never pushes or edits review threads unprompted (a one-line "publish these fixes now?" question, pre-answered by a `push`/`ping-*` flag): these are commits *on top of* an already-pushed tip, so the push is a normal **fast-forward** (not a lease rewrite) — except a branch that re-homing rule 2 rebased (the host, and for a stacked host its parent), whose already-pushed commits that rebase rewrote: those publish with an exact expected-OID lease exactly as `address-review`'s push step defines, never a bare `--force`, and a rebased parent publishes before the host — until it does, the host's PR diff shows the parent's replayed commits.
+  Its delivery gate additionally means: do not reply to a review thread, update a task file, or publish the change while any grounded peer finding on that item remains unaddressed.
+- **Publish** each passing change with no further question, as step 5 of the core loop says: these are commits *on top of* an already-pushed tip, so the push is normally a **fast-forward** (not a lease rewrite), and one the remote refuses as not a fast-forward takes step 5's leased push — except a branch that re-homing rule 2 rebased (the host, and for a stacked host its parent), whose already-pushed commits that rebase rewrote: those publish with an exact expected-OID lease exactly as `address-review`'s push step defines, never a bare `--force`, and a rebased parent publishes before the host — until it does, the host's PR diff shows the parent's replayed commits.
   Then post a **follow-up reply on the now-implemented thread** ("now implemented in `<sha>`" — append "task moved to `tasks/done/`" only when the commit actually archived it; a partially-satisfied task stays in `tasks/` and its thread is left as it stands — do **not** reopen a thread a prior run already resolved), a Summary comment, and re-ping bots if requested, exactly per the ping-flag definitions under Inputs.
 
 **Task-backed follow-up items → task-file hygiene** (no code, but leave nothing dangling):
