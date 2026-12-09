@@ -12,7 +12,8 @@ Omit it to use the default, which enables best-effort peer opinions.
 
 ## Task-pointer preflight
 
-Before reading task dependencies, run `resolve-tasks` in a fresh resolution subagent with its own context window.
+Before reading task dependencies, run `identify-tasks` in a fresh resolution subagent with its own context window.
+Spawn it on a smaller, cheaper model where the `Agent` tool's `model` parameter offers one: the lookup needs no more.
 Hand it the complete raw task-pointer list, have it follow the shared resolver contract, and consume its task-resolution packet; do not scavenge or re-resolve task filenames in the orchestrator's context.
 Reconcile the returned packet against the list you handed it: every deduplicated raw pointer must appear either in some path's `selectedBy` or as a `not-found` diagnostic, and a pointer the packet accounts for nowhere is a resolution failure to report, never a silently smaller batch; and no `selectedBy` or `not-found` raw value may name a pointer you never handed it — a packet that invents an input is the same resolution failure to report, never extra work to admit.
 

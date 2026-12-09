@@ -9,7 +9,8 @@ Reap the specified task files by checking them against the current state of the 
 
 ## Task-pointer preflight
 
-When the caller supplies task pointers, run `resolve-tasks` before verification in a fresh resolution subagent with its own context window.
+When the caller supplies task pointers, run `identify-tasks` before verification in a fresh resolution subagent with its own context window.
+Spawn it on a smaller, cheaper model where the `Agent` tool's `model` parameter offers one: the lookup needs no more.
 Hand it the complete raw task-pointer list, have it follow the shared resolver contract, and consume its task-resolution packet; do not scavenge or re-resolve task filenames in the reaping orchestrator's context.
 An ordinary no-argument sweep retains its existing inventory flow: discover candidate active task paths under the resolved task subtree as described below, report deferred and already-done entries separately, then pass those discovered candidate paths through this same resolver packet boundary.
 No arguments never means a glob over `done/` or permission to re-verify it.

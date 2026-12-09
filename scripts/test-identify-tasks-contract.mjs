@@ -24,7 +24,7 @@
 //   the no-op and the nonempty plan, plus the argument reconciliation that
 //   rejects a packet silently dropping or inventing a raw pointer.
 //
-// Run: node scripts/test-resolve-tasks-contract.mjs
+// Run: node scripts/test-identify-tasks-contract.mjs
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -43,9 +43,9 @@ function check(name, condition, detail = "") {
   }
 }
 
-const pluginResolver = read("plugins", "dev-skills", "skills", "resolve-tasks", "SKILL.md");
-const codexResolver = read("codex", "dev-skills", "skills", "resolve-tasks", "SKILL.md");
-check("resolve-tasks skill mirrors are byte-identical", pluginResolver === codexResolver);
+const pluginResolver = read("plugins", "dev-skills", "skills", "identify-tasks", "SKILL.md");
+const codexResolver = read("codex", "dev-skills", "skills", "identify-tasks", "SKILL.md");
+check("identify-tasks skill mirrors are byte-identical", pluginResolver === codexResolver);
 
 const resolverClauses = [
   ["is read-only", /This skill is read-only[\s\S]*never edits, moves, archives, promotes, or renumbers/],
@@ -82,6 +82,10 @@ function section(text, start, end) {
   return text.slice(from, to < 0 ? text.length : to);
 }
 
+// The one sentence a consumer's preflight carries in the Claude mirror alone:
+// its `Agent` tool can name a model for a spawn, while the Codex mirror's
+// spawn rules say to omit model overrides.
+const MODEL_HINT = "Spawn it on a smaller, cheaper model where the `Agent` tool's `model` parameter offers one: the lookup needs no more.\n";
 const inlineExceptions = [];
 for (const skill of ["address-tasks", "address-tasks-serialized", "reap-tasks"]) {
   const plugin = read("plugins", "dev-skills", "skills", skill, "SKILL.md");
@@ -91,8 +95,9 @@ for (const skill of ["address-tasks", "address-tasks-serialized", "reap-tasks"])
   const codexPreflight = section(codex, "## Task-pointer preflight", preflightEnd);
   check(`${skill} exposes numbers as a first-class argument`, /mixed-list of task numbers, task-file paths, and globs/.test(plugin) && /mixed-list of task numbers, task-file paths, and globs/.test(codex));
   check(`${skill} preflight exists in both mirrors`, pluginPreflight.length > 0 && codexPreflight.length > 0);
-  check(`${skill} preflight is byte-identical across mirrors`, pluginPreflight === codexPreflight);
-  check(`${skill} delegates resolution to a fresh own-context subagent`, /run `resolve-tasks`[\s\S]{0,80}fresh resolution subagent with its own context window/.test(pluginPreflight));
+  check(`${skill} hints at a smaller model right after the delegation, in the Claude mirror only`, pluginPreflight.includes(`fresh resolution subagent with its own context window.\n${MODEL_HINT}Hand it`) && pluginPreflight.split(MODEL_HINT).length - 1 === 1 && !/cheaper model/.test(codexPreflight));
+  check(`${skill} preflight is byte-identical across mirrors but for that sentence`, pluginPreflight.replace(MODEL_HINT, "") === codexPreflight);
+  check(`${skill} delegates resolution to a fresh own-context subagent`, /run `identify-tasks`[\s\S]{0,80}fresh resolution subagent with its own context window/.test(pluginPreflight));
   check(`${skill} reconciles the packet with the raw pointer list`, /Reconcile the returned packet against the list you handed it[\s\S]*a pointer the packet accounts for nowhere is a resolution failure to report/.test(pluginPreflight));
   check(`${skill} rejects packet raw values the caller never supplied`, /no `selectedBy` or `not-found` raw value may name a pointer you never handed it[\s\S]*the same resolution failure to report/.test(pluginPreflight));
   check(`${skill} keys policy from provenance`, /packet's `selectedBy` provenance/.test(pluginPreflight));
@@ -131,7 +136,7 @@ check("reap-tasks defines no-argument sweep input", /ordinary no-argument sweep 
 const workflow = read("plugins", "dev-skills", "workflows", "wf-address-tasks.js");
 const workflowClauses = [
   ["accepts mixed task pointers", /mixed list of task numbers, task-file paths, and globs/],
-  ["delegates mechanics to resolve-tasks", /Follow the \\`resolve-tasks\\` skill's shared contract/],
+  ["delegates mechanics to identify-tasks", /Follow the \\`identify-tasks\\` skill's shared contract/],
   ["applies hands-off policy", /Apply the workflow's HANDS-OFF consumer policy/],
   ["keeps explicit selections", /Include as executable every explicit path\/glob selection whatever its classification/],
   ["keeps explicit selections outside the task subtree", /outside the resolved task subtree whose report status is \\`outside-subtree\\`/],
@@ -356,7 +361,7 @@ check("workflow retains resolution on inconsistent plan errors", /!planResolutio
 const emptyNoOp = workflow.match(/return \{ batch: args, defaultBase: plan\.defaultBase, remote, peer: peerMode, peerThrottle:[^\n]+waves: 0,[^\n]+results: \[\] \};/);
 check("workflow explained-empty summary retains the normal summary fields", !!emptyNoOp && /throttled: \[\]/.test(emptyNoOp[0]) && /collisions: \[\]/.test(emptyNoOp[0]) && /openQuestions: \[\]/.test(emptyNoOp[0]) && /deviations: \[\]/.test(emptyNoOp[0]) && /deviationAssessments: \[\]/.test(emptyNoOp[0]));
 
-for (const skill of ["address-tasks", "address-tasks-serialized", "reap-tasks", "resolve-tasks"]) {
+for (const skill of ["address-tasks", "address-tasks-serialized", "reap-tasks", "identify-tasks"]) {
   const metadata = read("codex", "dev-skills", "skills", skill, "agents", "openai.yaml");
   check(`${skill} Codex metadata exposes mixed task pointers`, /numbers-paths-or-globs/.test(metadata));
   check(`${skill} Codex metadata no longer advertises folder-or-glob only`, !/folder-or-glob/.test(metadata));
