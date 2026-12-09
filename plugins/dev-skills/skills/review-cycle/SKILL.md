@@ -89,7 +89,7 @@ Each round is: a fixer pass (whenever there is work to implement or findings to 
   An invoker may lower the cap for a bounded context, never raise it.
 - **Later rounds are read on demand.**
   Once the first reviewer round has not ended the cycle — it did not pass, or the pass after it fixed or disputed something — read `later-rounds.md`, beside this file, in full before composing the next prompt or the result.
-  It holds the verbatim relay of a round's findings to the next fixer, which range a re-review is given, what to do when consecutive rounds stop converging, and what a cycle does on reaching the round cap.
+  It holds the verbatim relay of a round's findings to the next fixer, what becomes of a decline a peer raises again, which range a re-review is given, what to do when consecutive rounds stop converging, and what a cycle does on reaching the round cap.
   Those rules are part of this section and bind wherever it is said to bind; a cycle that converges in one round never reads the file.
 
 ## Disposing findings — how the cycle ends

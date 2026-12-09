@@ -95,7 +95,7 @@ function check(name, cond, detail) {
 // BEFORE the assertion itself, so it does not count). Bump it deliberately
 // when adding or removing one — that is the point: the number is the
 // assertion.
-const CHECKS_PER_LEG = 253;
+const CHECKS_PER_LEG = 265;
 
 // Every scenario runs inside its own guard. A scenario that THROWS — an
 // unexpected shape, a cycle that blew up — is recorded as a failed check and
@@ -2447,6 +2447,194 @@ for (const name of WORKFLOWS) {
       "with the peers off the round records one provider-less `disabled` entry and asks no provider anything",
       off.result.verdict === "pass" && entries(off.result) === "1:-:disabled" && !off.calls.some((c) => c.startsWith("peer")),
       `${entries(off.result)} / ${off.calls.filter((c) => c.startsWith("peer")).join(" ")}`,
+    );
+  });
+
+  // A peer never sees the reviewer's verdict on a decline, so it can raise the
+  // declined finding again in the round whose reviewer accepts that decline.
+  // Gating on the repeat loops — decline, accept, repeat — a full round each
+  // time. The first drive below is that loop, left in as the control: the same
+  // script reaches the cap when the spot-check names no repeat.
+  await scenario("33. a decline a peer raises again is set aside once a reviewer has accepted it", async () => {
+    const REASON = "the sentence states the budget, not a count";
+    const CLAIM = "the sentence overstates the attempt count";
+    const AGAIN = "the decline is wrong: the sentence overstates the attempt count";
+    const available = { outcome: "available", detail: "" };
+    const passed = { outcome: "passed", findings: [], notes: "", detail: "", reason: "", teardownFailure: false };
+    const issues = (...claims) => ({ ...passed, outcome: "issues", findings: claims.map((claim) => ({ severity: "minor", claim, file: "SKILL.md:172" })) });
+    const declineAll = (prompt, round) => {
+      const handed = [...prompt.matchAll(new RegExp(`"id": "(p${round}-\\d+)"`, "g"))].map((m) => m[1]);
+      return { ...PASS_PACKET, changed: false, dispositions: handed.map((findingId) => ({ findingId, finding: "f", origin: "peer", disposition: "declined", detail: REASON })) };
+    };
+    const repeat = (id, declined) => ({ verdicts: [{ id, grounded: true, repeatsDeclined: declined, why: "same claim, same site" }] });
+    const drive = async (script, cycleOverrides) => {
+      const calls = [];
+      const prompts = {};
+      const agent = async (prompt, opts) => {
+        const label = (opts && opts.label) || "";
+        calls.push(label);
+        prompts[label] = prompt;
+        const scripted = script[label];
+        if (typeof scripted === "function") return scripted(prompt);
+        if (scripted !== undefined) return JSON.parse(JSON.stringify(scripted));
+        if (label === "fix#1") return { ...PASS_PACKET, changed: true, dispositions: [] };
+        if (label === "fix#2") return declineAll(prompt, 1);
+        if (label.startsWith("fix#")) return { ...idle };
+        if (label.startsWith("packet#")) return { measured: true, dirty: [], operation: "", detail: "" };
+        if (label.startsWith("review#")) return { ...OK };
+        if (label.startsWith("ground#")) return { verdicts: [] };
+        if (label.startsWith("peer-preflight:")) return available;
+        if (label.startsWith("peer:")) return passed;
+        return null;
+      };
+      const result = await loadCycle(src, agent).runReviewCycle({ ...CYCLE, peer: "on", ...(cycleOverrides || {}) });
+      return { result, calls, prompts };
+    };
+    const SET_ASIDE = /### Peer findings set aside — each REPEATS a finding a fixer pass declined and a passing reviewer accepted/;
+
+    const looped = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "fix#3": (prompt) => declineAll(prompt, 2),
+      "peer:codex#3": issues(AGAIN),
+    });
+    check(
+      "control: a repeat the spot-check does not name still gates, round after round, to the cap",
+      looped.result.verdict === "review-cap" && looped.result.rounds === 3 && looped.result.reraisedDeclines.length === 0 &&
+        /"id": "p2-1"/.test(looped.prompts["fix#3"] || ""),
+      `${looped.result.verdict}/${looped.result.rounds} / ${JSON.stringify(looped.result.reraisedDeclines)}`,
+    );
+
+    const setAside = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "ground#2": repeat("G1", "D1"),
+    });
+    const confirmation = setAside.prompts["fix#3"] || "";
+    check(
+      "a repeat of a decline the passing reviewer accepted does not fail the round, and the cycle ends on the confirmation pass",
+      setAside.result.verdict === "pass" && setAside.result.rounds === 2 && !setAside.calls.includes("review#3"),
+      `${setAside.result.verdict}/${setAside.result.rounds} / ${setAside.calls.join(" ")}`,
+    );
+    check(
+      "the result records the repeat with its provider and the decline's reason",
+      JSON.stringify(setAside.result.reraisedDeclines) === JSON.stringify([{ round: 2, provider: "codex", finding: AGAIN, declined: REASON }]),
+      JSON.stringify(setAside.result.reraisedDeclines),
+    );
+    check(
+      "the spot-check is shown the declines only where the reviewed pass made one, under ids of the script's own",
+      !/## Declines a passing reviewer accepted/.test(setAside.prompts["ground#1"] || "") &&
+        /## Declines a passing reviewer accepted[\s\S]*"id": "D1"[\s\S]*the sentence overstates the attempt count[\s\S]*the sentence states the budget, not a count/.test(setAside.prompts["ground#2"] || "") &&
+        !/"id": "p1-1"/.test(setAside.prompts["ground#2"] || ""),
+      "ground#1 / ground#2 prompts",
+    );
+    check(
+      "the confirmation pass is handed the repeat beside the decline it answers, with no id to dispose",
+      SET_ASIDE.test(confirmation) && confirmation.includes(AGAIN) && confirmation.includes(REASON) &&
+        /leave it with NO disposition/.test(confirmation) && !/"id": "p2-/.test(confirmation) && !/### Peer \(codex\) findings/.test(confirmation),
+      "fix#3 prompt",
+    );
+    check(
+      "a confirmation pass is told that a remark left alone takes no disposition",
+      /A remark you leave alone takes NO disposition/.test(confirmation),
+      "fix#3 intro",
+    );
+
+    // Only what the decline covered is a repeat: a fresh finding beside it
+    // fails the round, and then nothing was set aside — the fixer gets both.
+    const mixed = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "peer:muse#2": issues("an unrelated gap"),
+      "ground#2": { verdicts: [{ id: "G1", grounded: true, repeatsDeclined: "D1" }, { id: "G2", grounded: true, repeatsDeclined: "" }] },
+      "fix#3": (prompt) => declineAll(prompt, 2),
+    });
+    check(
+      "a fresh finding beside a repeat still gates, and a round that fails sets nothing aside",
+      mixed.result.rounds === 3 && mixed.result.reraisedDeclines.length === 0 &&
+        /"id": "p2-1"/.test(mixed.prompts["fix#3"] || "") && /"id": "p2-2"/.test(mixed.prompts["fix#3"] || "") && !SET_ASIDE.test(mixed.prompts["fix#3"] || ""),
+      `${mixed.result.verdict}/${mixed.result.rounds} / ${JSON.stringify(mixed.result.reraisedDeclines)}`,
+    );
+
+    // The verdict must name a decline that was listed, and a discard wins.
+    const unknown = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "ground#2": repeat("G1", "D9"),
+      "fix#3": (prompt) => declineAll(prompt, 2),
+    });
+    check(
+      "a verdict naming a decline that was not listed sets nothing aside",
+      unknown.result.reraisedDeclines.length === 0 && /"id": "p2-1"/.test(unknown.prompts["fix#3"] || ""),
+      JSON.stringify(unknown.result.reraisedDeclines),
+    );
+    const discarded = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "ground#2": { verdicts: [{ id: "G1", grounded: false, repeatsDeclined: "D1", why: "no such line" }] },
+    });
+    check(
+      "a finding the spot-check discards is recorded as a discard, not as a repeat",
+      discarded.result.verdict === "pass" && discarded.result.reraisedDeclines.length === 0 &&
+        JSON.stringify(discarded.result.discardedPeerFindings) === JSON.stringify([{ round: 2, provider: "codex", finding: AGAIN, why: "no such line" }]) &&
+        !SET_ASIDE.test(discarded.prompts["fix#3"] || ""),
+      `${JSON.stringify(discarded.result.reraisedDeclines)} / ${JSON.stringify(discarded.result.discardedPeerFindings)}`,
+    );
+
+    // The decline keeps standing while the tree does. A confirmation pass that
+    // leaves the repeat alone writes no disposition for it, so a round that
+    // pass buys WITHOUT changing anything — here by disputing a remark — must
+    // still know the decline the next repeat answers. It is listed after the
+    // pass's own decline, hence D2.
+    const disputeRemark = { ...PASS_PACKET, changed: false, dispositions: [{ finding: "a remark", origin: "reviewer", disposition: "declined", detail: "the remark is mistaken" }] };
+    const standing = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "review#2": { ...OK, notes: "a remark" },
+      "ground#2": repeat("G1", "D1"),
+      "fix#3": disputeRemark,
+      "peer:codex#3": issues(AGAIN),
+      "ground#3": repeat("G1", "D2"),
+    });
+    check(
+      "while no pass changes the tree, a later round's repeat of a decline already set aside is set aside again",
+      standing.result.verdict === "pass" && standing.result.rounds === 3 &&
+        JSON.stringify(standing.result.reraisedDeclines.map((e) => `${e.round}:${e.provider}:${e.declined}`)) === JSON.stringify([`2:codex:${REASON}`, `3:codex:${REASON}`]) &&
+        /"id": "D1"[\s\S]*the remark is mistaken[\s\S]*"id": "D2"[\s\S]*the sentence states the budget, not a count/.test(standing.prompts["ground#3"] || ""),
+      `${standing.result.verdict}/${standing.result.rounds} / ${JSON.stringify(standing.result.reraisedDeclines)}`,
+    );
+
+    // A pass that changes the tree ends that: the change may be the fix that
+    // withdraws the decline, and an objection to that fix is a new finding.
+    // The spot-check is then shown no decline to match it against, so even a
+    // verdict that names one sets nothing aside and the finding gates.
+    const withdrawn = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "ground#2": repeat("G1", "D1"),
+      "fix#3": { ...PASS_PACKET, changed: true, dispositions: [{ finding: AGAIN, origin: "peer", disposition: "fixed", detail: "reworded the sentence" }] },
+      "peer:codex#3": issues("the reworded sentence is still wrong"),
+      "ground#3": repeat("G1", "D1"),
+      "fix#4": (prompt) => declineAll(prompt, 3),
+    }, { maxRounds: 4 });
+    check(
+      "once the confirmation pass has changed the tree, the set-aside decline no longer stands and an objection at that site gates",
+      withdrawn.result.rounds === 4 && withdrawn.result.reraisedDeclines.length === 1 && withdrawn.result.reraisedDeclines[0].round === 2 &&
+        !/## Declines a passing reviewer accepted/.test(withdrawn.prompts["ground#3"] || "") &&
+        /"id": "p3-1"/.test(withdrawn.prompts["fix#4"] || "") && !SET_ASIDE.test(withdrawn.prompts["fix#4"] || ""),
+      `${withdrawn.result.verdict}/${withdrawn.result.rounds} / ${JSON.stringify(withdrawn.result.reraisedDeclines)}`,
+    );
+
+    // Under `light` no confirmation pass runs, so the record is all there is.
+    const light = await drive({
+      "peer:codex#1": issues(CLAIM),
+      "peer:codex#2": issues(AGAIN),
+      "ground#2": repeat("G1", "D1"),
+    }, { mode: "light" });
+    check(
+      "under light the repeat is recorded and the cycle ends on the passing round",
+      light.result.verdict === "pass" && light.result.rounds === 2 && light.result.reraisedDeclines.length === 1 && !light.calls.includes("fix#3"),
+      `${light.result.verdict}/${light.result.rounds} / ${light.calls.join(" ")}`,
     );
   });
 

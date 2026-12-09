@@ -1,4 +1,4 @@
-# Later rounds: relaying findings, the next review's range, stalls, and the round cap
+# Later rounds: relaying findings, a repeated decline, the next review's range, stalls, and the round cap
 
 This file is part of the `review-cycle` skill, and the sections it names (**Roles**, **The loop and its gates**) are that skill's `SKILL.md`, beside it.
 It is read in full once the first reviewer round has not ended the cycle — the round did not pass, or the pass after it fixed or disputed something — and by no cycle that converges in one round.
@@ -12,6 +12,17 @@ A second peer's report travels as its own `Peer (muse) findings` block, never me
 A pushed-back peer claim is adjudicated by the next fresh Reviewer.
 Where the Reviewer passed and the peer blocked on the same fact (or the reverse), tell the fixer outright that the channels agree on the substance and differ only on severity — it visibly shortens deliberation.
 That is framing, not a gate change: a grounded finding keeps its existing force.
+
+## A decline a peer raises again
+
+**A repeated decline gets one more hearing, not another round.**
+A peer runs beside the Reviewer and never sees its verdict, so it can repeat a finding the last pass declined in the very round whose Reviewer accepts that decline.
+Where the Reviewer passed and such repeats are all that would gate, the round passes: the finding has its disposition, and the Reviewer verified it.
+Judge a repeat narrowly, at the grounding spot-check: the same claim about the same site, however it is argued this time; a finding about anything the decline did not cover is new and gates.
+Hand each repeat verbatim to the final fixer pass, beside the decline it answers, and say that leaving it takes no new disposition: that pass fixes it where the restatement changes its view, which buys what any fix buys, and otherwise lets the decline stand.
+Record every repeat in the cycle result with its provider and the decline's reason, so the disagreement reaches the maintainer.
+A decline that has stood this way keeps standing until a pass changes the artifact, and a later round's repeat of it is set aside the same way; once a pass has changed anything, an objection at that site may be to the change and gates as new.
+Under `light` the record is the whole of it, since no final pass runs.
 
 ## Which range the next review covers
 

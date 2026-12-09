@@ -3505,7 +3505,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   // file shipped twice, the skill names each, and each still carries the rule the
   // cycle's gates read its answer by.
   const roleRules = {
-    "fixer-brief.md": ["**Dispose every finding you were handed, explicitly:**", "with `git status --porcelain` empty, every intended change committed, and no Git operation left in progress", "Launch no peer review of your own", "**A sweep is enumerated, never asserted.**", "never end your turn waiting for a notification", "names that question's id among those it retires"],
+    "fixer-brief.md": ["**Dispose every finding you were handed, explicitly:**", "one you leave alone takes no disposition, and calling it **declined** asks for a reviewer round to rule on it", "with `git status --porcelain` empty, every intended change committed, and no Git operation left in progress", "Launch no peer review of your own", "**A sweep is enumerated, never asserted.**", "never end your turn waiting for a notification", "names that question's id among those it retires"],
     "reviewer-brief.md": ["**Read whole touched files, not diffs or commit messages:**", "A failure at that tier is an automatic blocker", "**What you return:** **Pass**, or a numbered, actionable **Issues** list.", "**A sweep is re-enumerated, never spot-checked.**", "never end your turn waiting for a notification", "verify the diff implements exactly the locked option and nothing beyond it", "**Nothing is final on the fixer's say-so.**"],
     "peer-brief.md": ["First line: `VERDICT: PASS` or `VERDICT: ISSUES`.", "each tagged `blocking` or `minor`", "something you must not attempt", "`NOTES (advisory; not necessarily fixes)`", "an explicit statement that you executed no tests and judged verification statically", "Finish inside this one turn"],
   };
@@ -7213,7 +7213,7 @@ for (const mirror of ["plugins/dev-skills/skills", "codex/dev-skills/skills"]) {
     "each round's ending SHA is recorded from round one": /\*\*Record each round's ending SHA\.\*\*/,
   };
   const moved = {
-    "later-rounds.md": ["**Verbatim relay:** do not summarize, merge, or rewrite feedback.", "**Bound the claim instead of tightening it again.**", "**Two same-class findings make the structure the defect.**", "stop iterating, do not deliver or publish, and surface every outstanding finding set verbatim", "gets the **recorded prior-round SHA** as its base"],
+    "later-rounds.md": ["**Verbatim relay:** do not summarize, merge, or rewrite feedback.", "**A repeated decline gets one more hearing, not another round.**", "**Bound the claim instead of tightening it again.**", "**Two same-class findings make the structure the defect.**", "stop iterating, do not deliver or publish, and surface every outstanding finding set verbatim", "gets the **recorded prior-round SHA** as its base"],
     "open-questions.md": ["Record each question with: a stable `id` within the run", "That `id` must be one no earlier pass used.", "So the mark lands **pending**", "a retired one rides along marked"],
     "delegating-a-rebase.md": ["The prompt also spells out, as commands, the two ref writes the step makes", "**Stacked entries rebase parent-first, in topological order.**", "a no-op naming a moved tip, or naming none, is unevidenced and stops that caller's run", "never a SHA captured before the rebase, which is no longer reachable", "One entry's halt is one entry's"],
   };
