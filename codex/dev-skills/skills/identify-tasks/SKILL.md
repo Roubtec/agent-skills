@@ -1,11 +1,11 @@
 ---
-name: resolve-tasks
-description: Task pointers - numbers, file paths, globs - need to be turned into a definite, provenance-tagged set of task files. Trigger when the user asks to resolve, look up, or inspect task pointers, or run resolve-tasks; task-consuming skills call it before planning work. Read-only - it never edits, moves, or renumbers task files. Not for review-skill numbers, which are PR numbers.
+name: identify-tasks
+description: Task pointers - numbers, file paths, globs - need to be turned into a definite, provenance-tagged set of task files. Trigger when the user asks to identify, look up, or inspect the task files behind task pointers, or run identify-tasks; task-consuming skills call it before planning work. Read-only - it never edits, moves, or renumbers task files. Not for review-skill numbers, which are PR numbers.
 ---
 
-# Resolve task pointers
+# Identify task files
 
-Resolve task pointers before a consumer plans work, without changing the repository.
+Identify the task files that task pointers name before a consumer plans work, without changing the repository.
 
 **Arguments:** `<mixed-list of task numbers, task-file paths, and globs>`
 
@@ -63,7 +63,7 @@ Include classifications for explicitly selected inside-subtree paths as report c
 
 ## Boundary with consumers
 
-This module resolves and reports only.
+This module identifies and reports only.
 A consumer decides whether a number-resolved `done`, `deferred`, or `ambiguous` file is executable, and uses `selectedBy` to distinguish those number selections from explicit paths and globs.
 If any path has both number and explicit provenance, it counts as explicitly selected for that consumer decision.
 

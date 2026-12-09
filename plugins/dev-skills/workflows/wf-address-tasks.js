@@ -161,7 +161,7 @@ const PLAN_SCHEMA = {
     defaultBase: { type: "string", description: "PR base branch for independent tasks (the user's override, else the current branch, else main)." },
     resolution: {
       type: "object",
-      description: "The resolve-tasks packet plus the hands-off exclusions applied before planning. It is report context even when no task remains executable.",
+      description: "The identify-tasks packet plus the hands-off exclusions applied before planning. It is report context even when no task remains executable.",
       properties: {
         paths: {
           type: "array",
@@ -593,7 +593,7 @@ That list is the workflow's own derivation of its argument, and step 4's reconci
 - Treat each element as exactly one raw input even when it contains whitespace, a comma, or quotes: never split, merge, trim, or re-quote an element, and echo it verbatim as the \`raw\` value in \`selectedBy\`/\`notFound\`. Account for every element and for nothing outside the list: resolve each under the skill's contract and emit its \`not-found\` diagnostic when it selects nothing.
 
 Do this:
-1. Follow the \`resolve-tasks\` skill's shared contract to produce its deduplicated provenance-tagged \`paths\`, per-full-number \`numbers\`, and per-input \`notFound\` collections. Do not invent a second filename parser here.
+1. Follow the \`identify-tasks\` skill's shared contract to produce its deduplicated provenance-tagged \`paths\`, per-full-number \`numbers\`, and per-input \`notFound\` collections. Do not invent a second filename parser here.
 2. Apply the workflow's HANDS-OFF consumer policy. Include as executable every explicit path/glob selection whatever its classification, including an existing well-formed task file outside the resolved task subtree whose report status is \`outside-subtree\` (explicit wins when a path also has number provenance), plus number-selected unambiguous \`active\` paths. Exclude every number-selected \`done\`, \`deferred\`, or \`ambiguous\` classification and every \`not-found\` input; never guess an ambiguous number. Record exactly one exclusion per excluded deduplicated raw input in \`resolution.exclusions\`, with no unrelated entries: a matched number exclusion carries that raw number, \`kind: "number"\`, its full \`number\`, exact \`classification\`, every candidate path that raw input selected, and the exact reason \`number-selected <classification> task is excluded in hands-off mode\`; a \`not-found\` exclusion carries the diagnostic's exact \`raw\` and \`kind\`, \`paths: []\`, and the exact reason \`not-found input is excluded in hands-off mode\`, while omitting \`number\` and \`classification\`. Preserve the complete resolver packet beside the exclusions.
 3. Read each executable task file in full. Determine dependencies: an explicit "Depends on" field, shared infrastructure, or files/modules two tasks both create or migrate. When in doubt, treat tasks that touch the same files or migrations as dependent.
 4. Group executable tasks into WAVES: wave 1 is every task with no unmet dependency; wave 2 depends only on wave 1; and so on. Tasks within a wave are independent and will run concurrently. Put every executable resolved path in exactly one wave, and put no excluded, unknown, or unrelated path in any wave. Return an empty \`waves\` array only when resolution leaves no executable task and the exact structured exclusions above account for every excluded input; that is a successful, documented no-op. The workflow independently validates every wave path against the resolution hard list and re-derives both hands-off eligibility and exact exclusion accounting, so an exclusion or not-found diagnostic cannot explain away another executable path. It also holds the exact pointer list it handed you above and requires your packet to account for every element — in some path's \`selectedBy\` or as a \`not-found\` diagnostic — and for no pointer the list never named, so an internally consistent packet that silently omits one input is rejected rather than run as a smaller batch. An omitted executable path, a duplicate or unknown wave path, an included non-executable path, or an unaccounted empty wave set is a resolution failure, not a no-op.
@@ -5527,7 +5527,7 @@ function overlapMergeable(result) {
   return !!result && OVERLAP_MERGEABLE.includes(result.status) && result.merged !== true;
 }
 
-// Whether a slug carries a task number, under the conventions `resolve-tasks`
+// Whether a slug carries a task number, under the conventions `identify-tasks`
 // admits: a leading number (`2-b`, `015b-x`), or the same behind a letter
 // phase prefix as in `write-tasks`' `A-01-...` fallback (`A-2-x`, `A-10-y`).
 // A slug carrying none sorts after every numbered one.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Identify Tasks"
+  short_description: "Identify task files from numbers, paths, and globs"
+  default_prompt: "Use $identify-tasks to identify the task files these pointers name, without modifying any of them: <numbers-paths-or-globs>."

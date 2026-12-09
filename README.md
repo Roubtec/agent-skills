@@ -58,7 +58,7 @@ scripts/
   test-unreviewed-close-carriage.mjs    # asserts each consumer carries a cycle that concluded with no fresh reviewer through to the maintainer
   test-address-review-reconcile.mjs     # behavior coverage for the review-addressing workflow's reconciliation and location gates, delegated rebase points, publication guard, and disposition record
   test-skill-worktree-base-exclude.mjs  # asserts the skill steps and workflow briefs that make the worktree base ignored do it through the bootstrap helper and state no recipe of their own
-  test-resolve-tasks-contract.mjs       # pins the shared task-pointer packet, consumer policies, mirror parity, and workflow hands-off exclusions
+  test-identify-tasks-contract.mjs      # pins the shared task-pointer packet, consumer policies, mirror parity, and workflow hands-off exclusions
   test-skill-mirror-parity.mjs          # asserts the two skill mirrors agree in structure — skill presence, heading sequence, per-section list-item counts — with legitimate deltas pinned in skill-mirror-parity-allowlist.json
   skill-mirror-parity-allowlist.json    # the pinned structural deltas the parity suite excuses, one harness reason each
   test-skill-bundled-files.mjs          # asserts every file a skill ships beside its SKILL.md is mirrored, committed with the right mode, named by the skill, and that every file a skill or workflow names exists; and that no Claude-mirror SKILL.md holds a positional argument placeholder
@@ -72,7 +72,7 @@ scripts/
 
 Holds the Claude Code plugins. Each subdirectory is one independently installable plugin, and a new domain gets a sibling directory here plus an entry in `marketplace.json`.
 
-`dev-skills` carries the cross-repo software development skills, two of which the others build on: `review-cycle`, the canonical fix → fresh-eyes review → best-effort cross-harness peer review → fix protocol, and `resolve-tasks`, the shared task-number/path/glob resolver. Its `bin/` executables are on the Bash tool's PATH while the plugin is enabled, and its `workflows/` are Claude dynamic workflows.
+`dev-skills` carries the cross-repo software development skills, two of which the others build on: `review-cycle`, the canonical fix → fresh-eyes review → best-effort cross-harness peer review → fix protocol, and `identify-tasks`, the shared task-number/path/glob resolver. Its `bin/` executables are on the Bash tool's PATH while the plugin is enabled, and its `workflows/` are Claude dynamic workflows.
 
 ### `plugins/dev-skills/bin/dc-enter` and `dc-remove`
 
@@ -375,9 +375,9 @@ The ignore rule is established by `address-tasks/bootstrap.sh` (task 057), and t
 
 Two exclusions are pinned as decisions rather than left to a later audit, each asserted in the direction a later round would actually move it: `address-review`'s step is asserted NOT to make the script's stop a blocker (it attaches all the same and reports, the standing difference from the batch skills), and `declare-shadows` is asserted to name the exclude exactly ONCE, under its framing as a rule source that does not reach teammates. Why each is drawn that way, and why the second is a count rather than a search, is in the script's own comments beside those checks.
 
-### `test-resolve-tasks-contract.mjs`
+### `test-identify-tasks-contract.mjs`
 
-Run `node scripts/test-resolve-tasks-contract.mjs` after changing `resolve-tasks`, any task consumer's pointer preflight, or `wf-address-tasks`' resolve stage (its exact-plan gate also fails a wave entry closed whose `slug`/`branch` identity is missing or duplicated, rather than letting the pipeline drop it).
+Run `node scripts/test-identify-tasks-contract.mjs` after changing `identify-tasks`, any task consumer's pointer preflight, or `wf-address-tasks`' resolve stage (its exact-plan gate also fails a wave entry closed whose `slug`/`branch` identity is missing or duplicated, rather than letting the pipeline drop it).
 
 ### `test-skill-mirror-parity.mjs`
 

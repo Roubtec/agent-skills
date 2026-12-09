@@ -41,7 +41,7 @@
 // one divergence (so a second copy of an excused one-sided heading fails).
 //
 // Neighbouring suites pin CLAUSES and stay untouched by this one:
-// `test-resolve-tasks-contract.mjs` asserts byte identity for `resolve-tasks`
+// `test-identify-tasks-contract.mjs` asserts byte identity for `identify-tasks`
 // and each consumer's preflight block, `test-skill-worktree-base-exclude.mjs`
 // for three named steps, and `test-subagent-destroy-boundary.mjs` censuses
 // specific clauses. None of them notices a whole step or section appearing
