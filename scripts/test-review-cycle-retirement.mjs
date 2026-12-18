@@ -63,7 +63,7 @@
 //
 // Run: node scripts/test-review-cycle-retirement.mjs
 
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -2816,7 +2816,7 @@ const BATCH_CONTRACT_CHECKS = 11;
 // here are the pins that tie the prose and the workflow cores to it, so that a
 // launch rule cannot drift back into text a run has to assemble by hand, and
 // the few literals the prose and the script must agree on stay agreed.
-const PEER_LAUNCH_CHECKS = 19;
+const PEER_LAUNCH_CHECKS = 20;
 {
   console.log("# review-cycle prose and peer.sh — peer launch pins");
   const before = legOk + legFail;
@@ -3050,6 +3050,32 @@ const PEER_LAUNCH_CHECKS = 19;
       differing[0].startsWith("Each peer is a role of its own: a tool invocation issued in the same batch as the Reviewer's spawn") &&
       differing[1].startsWith("Set the caller-side tool wait "),
     JSON.stringify(differing.map((line) => line.slice(0, 60))),
+  );
+  // The workflows keep their own roster, since they run only under Claude. With
+  // no provider installed the script files every one of its own under
+  // `unusable=` or, where its row is quiet, `absent=`: for a cycle Claude runs
+  // those are the workflows' ids, in their order, with the same quiet ones.
+  // The PATH holds `tr`, which the script words a reason with, and no provider.
+  const bareBin = mkdtempSync(join(tmpdir(), "peer-roster-"));
+  let rosterLines = [];
+  try {
+    symlinkSync(execFileSync("bash", ["-c", "command -v tr"], { encoding: "utf8" }).trim(), join(bareBin, "tr"));
+    rosterLines = execFileSync("bash", ["-c", 'PATH="$1" exec "$BASH" "$2" roster --self claude', "roster", bareBin, join(skillDir("plugins"), "peer.sh")], { encoding: "utf8" }).split("\n");
+  } finally {
+    rmSync(bareBin, { recursive: true, force: true });
+  }
+  const scriptRoster = rosterLines
+    .map((line) => line.match(/^(peer|unusable|absent)=([a-z0-9_-]+)/))
+    .filter(Boolean)
+    .map((m) => `${m[2]}:${m[1] === "absent" ? "quiet" : m[1] === "unusable" ? "loud" : m[1]}`);
+  const workflowRosters = WORKFLOWS.map((file) =>
+    loadCycle(readFileSync(join(here, "..", "plugins", "dev-skills", "workflows", file), "utf8"), async () => null)
+      .CYCLE_PEER_PROVIDERS.map((provider) => `${provider.id}:${provider.quietWhenAbsent ? "quiet" : "loud"}`),
+  );
+  check(
+    "the providers `peer.sh roster --self claude` lists are the workflows' roster: the same ids in the same order, quiet when absent alike",
+    rosterLines[0] === "outcome=none" && rosterLines[1] === "self=claude" && scriptRoster.length > 0 && workflowRosters.every((roster) => roster.join() === scriptRoster.join()),
+    JSON.stringify({ script: scriptRoster, workflows: workflowRosters }),
   );
 
   const n = legOk + legFail - before;
