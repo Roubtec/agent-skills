@@ -2816,7 +2816,7 @@ const BATCH_CONTRACT_CHECKS = 11;
 // here are the pins that tie the prose and the workflow cores to it, so that a
 // launch rule cannot drift back into text a run has to assemble by hand, and
 // the few literals the prose and the script must agree on stay agreed.
-const PEER_LAUNCH_CHECKS = 18;
+const PEER_LAUNCH_CHECKS = 19;
 {
   console.log("# review-cycle prose and peer.sh — peer launch pins");
   const before = legOk + legFail;
@@ -2856,23 +2856,36 @@ const PEER_LAUNCH_CHECKS = 18;
       !/pkill|peer_group_alive|peer_signal_group|setsid/.test(script),
     "teardown shape",
   );
+  // The peers of a run are the script's answer, so the launch names no
+  // provider: one form, and the flag that names the base is the same for all.
   check(
-    "the Claude mirror launches codex through the script, once, in the foreground, with no model flag, under a caller wait that covers the helper's retry",
-    /`peer\.sh run --provider codex --worktree "\$worktree" --artifact-root "\$artifact_root" --facts "\$facts_file" --base "\$effective_base" --round "\$round"`, exactly once, in the foreground\.\nSet the caller-side Bash\/tool wait to at least 570 seconds but strictly below its roughly 600-second cap/.test(pluginsStep) &&
-      !/--model/.test(pluginsStep) &&
-      /`review_file` is the peer's full review as plain text: read that file in full before applying verdict logic and relay every finding from it verbatim/.test(pluginsStep) &&
-      /`model=null` is that note and never a reason to launch again/.test(pluginsStep),
-    "Claude mirror launch",
+    "each mirror launches a peer through the script by the one form, once, in the foreground, with no model flag, under a caller wait that covers the helper's retry",
+    [codexStep, pluginsStep].every(
+      (text) =>
+        /`peer\.sh run --provider "\$provider" --worktree "\$worktree" --artifact-root "\$artifact_root" --facts "\$facts_file" --base "\$effective_base" --round "\$round"`, with the id of its roster line, exactly once, in the foreground\.\nSet the caller-side (?:Bash\/)?tool wait to at least 570 seconds but strictly below its roughly 600-second cap/.test(text) &&
+        (text.match(/peer\.sh run /g) || []).length === 1 &&
+        !/--model|--evidence-base/.test(text) &&
+        /`review_file` is the peer's full review as plain text: read that file in full before applying verdict logic and relay every finding from it verbatim/.test(text) &&
+        /say in it where `strength_pin=differs`/.test(text) &&
+        /`model=null` is that note and never a reason to launch again/.test(text),
+    ) &&
+      /Set the caller-side Bash\/tool wait/.test(pluginsStep) &&
+      /Set the caller-side tool wait/.test(codexStep),
+    "peer launch form",
   );
   check(
-    "the Codex mirror launches claude through the script with its evidence base, reads back both pinned strength dimensions, and relays the review file verbatim",
-    /`peer\.sh run --provider claude --worktree "\$worktree" --artifact-root "\$artifact_root" --facts "\$facts_file" --evidence-base "\$effective_base" --round "\$round"`, exactly once, in the foreground\./.test(codexStep) &&
-      /Set the caller-side tool wait to at least 570 seconds but strictly below its roughly 600-second cap/.test(codexStep) &&
-      /The script pins both dimensions for `claude`, `opus` at an explicit medium effort/.test(codexStep) &&
-      /say in it where `strength_pin=differs`/.test(codexStep) &&
-      /`review_file` is the peer's full review as plain text: read that file in full before applying verdict logic and relay every finding from it verbatim/.test(codexStep) &&
-      (prose.match(/peer\.sh run --provider claude/g) || []).length === 1,
-    "Codex mirror launch",
+    "each mirror asks the roster once per run for its peers, and names no provider to probe or to launch",
+    [codexStep, pluginsStep].every(
+      (text) =>
+        /\*\*Ask the roster once per run\*\*, unless `peer-opinions=off`, which asks nothing and launches nobody: `peer\.sh roster`\.\n/.test(text) &&
+        /\nA `peer=` line is a peer to launch every round/.test(text) &&
+        /\nAn `unusable=` line is no such peer this run; record its reason for one final-summary note\.\n/.test(text) &&
+        /\nAn `absent=` line is a harness this machine does not carry, and a run says nothing about it\.\n/.test(text) &&
+        /\nA batch orchestrator asks once for the whole batch and never again inside entries\.\n/.test(text) &&
+        !/peer\.sh preflight|--provider (?:codex|claude|muse)\b/.test(text),
+    ) &&
+      [prose, pluginsProse].every((text) => !/\bmuse\b|second peer/i.test(text)),
+    "roster in the peer step",
   );
   // The exact helper call, moved out of both mirrors' prose. Its arguments as
   // a provider receives them are asserted against a stub in the shell suite;
@@ -2893,7 +2906,7 @@ const PEER_LAUNCH_CHECKS = 18;
     "both mirrors take the direct launch on the result, not the binary or the schema string, say why once, and no deferral prose survives",
     [codexStep, pluginsStep].every(
       (text) =>
-        /`outcome=launched` means the script started the provider directly instead, because the helper is absent(?:, `jq` is not there to read its result,)? or its verdict named no review file this cycle could relay; `fallback_reason` says which, and a run states it once rather than every round/.test(text) &&
+        /`outcome=launched` means the script started the provider directly instead, because the helper is absent or predates that provider, `jq` is not there to read its result, or its verdict named no review file this cycle could relay; `fallback_reason` says which, and a run states it once rather than every round/.test(text) &&
         /run `peer\.sh collect --artifact-dir "\$artifact_dir"`, with the `artifact_dir` that answer carries, under the same wait, again for as long as it answers `pending`/.test(text) &&
         /the script makes every launch a directory of its own under it and answers that path as `artifact_dir`/.test(text) &&
         !/peer\.sh run[^\n]*--artifact-dir/.test(text) &&
@@ -2902,7 +2915,6 @@ const PEER_LAUNCH_CHECKS = 18;
         !/reviewText/.test(text) &&
         !/deferred conversion/.test(text),
     ) &&
-      /absent, `jq` is not there to read its result, or its verdict/.test(pluginsStep) && !/`jq`/.test(codexStep.slice(codexStep.indexOf("`outcome=launched` means"), codexStep.indexOf("`fallback_reason` says which"))) &&
       /\nHELPER_ABSENT='peer-review-run absent from PATH'\nUNUSABLE_REVIEW='helper result carried no usable reviewFile'\nJQ_ABSENT='jq absent from PATH, so no peer-review-run result could be read'\n/.test(script),
     "capability probe and deferral census",
   );
@@ -2933,7 +2945,7 @@ const PEER_LAUNCH_CHECKS = 18;
       /EVIDENCE_TIP_OID: <full OID>/.test(script) &&
       /printf -- '%s\\n' "Effective base OID: \$base_oid"/.test(script) &&
       /\nPROOF_ABSENT='diff evidence unreadable or proof absent'\n/.test(script) &&
-      /diff evidence unreadable or proof absent/.test(codexStep) &&
+      [codexStep, pluginsStep].every((text) => /diff evidence unreadable or proof absent/.test(text)) &&
       !/Read the complete diff evidence at:/.test(prose) &&
       !/native read-only tools may read the one absolute out-of-worktree evidence path/.test(prose),
     "embedded evidence contract",
@@ -2981,9 +2993,9 @@ const PEER_LAUNCH_CHECKS = 18;
   // consumer sends its reader there instead of describing a launch.
   check(
     "each mirror's peer step states the one launch form, with the harness form that makes the peer concurrent",
-    [codexStep, pluginsStep].every((text) => (text.match(/\*\*The launch has one form; read this paragraph before a run's first peer launch\.\*\*\nThe Peer is a role of its own: /g) || []).length === 1) &&
-      /an `Agent` spawn \(`subagent_type: "general-purpose"`\) sent in the same message as the Reviewer's, which is what makes the two concurrent\./.test(pluginsStep) &&
-      /a tool invocation issued in the same batch as the Reviewer's spawn, which is what makes the two concurrent/.test(codexStep),
+    [codexStep, pluginsStep].every((text) => (text.match(/\*\*The launch has one form; read this paragraph before a run's first peer launch\.\*\*\nEach peer is a role of its own: /g) || []).length === 1) &&
+      /an `Agent` spawn \(`subagent_type: "general-purpose"`\) sent in the same message as the Reviewer's, which is what makes them concurrent, one per `peer=` line\./.test(pluginsStep) &&
+      /a tool invocation issued in the same batch as the Reviewer's spawn, which is what makes them concurrent, one per `peer=` line,/.test(codexStep),
     "launch form statement",
   );
   const CONSUMERS = ["address-review", "address-reviews", "address-tasks", "address-tasks-serialized"];
@@ -3019,13 +3031,25 @@ const PEER_LAUNCH_CHECKS = 18;
         /150000 bytes/.test(text) &&
         !/pass `--budget long`/.test(text),
     ) &&
-      /`--base`, the effective review base, has it measure the diff, and prompt and diff above 150000 bytes together get one long attempt/.test(pluginsStep) &&
-      /a prompt above 150000 bytes, the embedded diff included, gets one long attempt/.test(codexStep) &&
+      [codexStep, pluginsStep].every((text) => /prompt and diff above 150000 bytes together, the diff embedded or measured, get one long attempt/.test(text)) &&
       /\[ "\$\(\(\$\{R_BYTES:-0\} \+ \$\{R_DIFF:-0\}\)\)" -le "\$LONG_BYTES" \] \|\| BUDGET="\$BUDGET_LONG"/.test(script) &&
       /\nLONG_BYTES=150000\n/.test(script) && /\nBUDGET_SHORT="--timeout 260"\nBUDGET_LONG="--timeout 540 --attempts 1"\n/.test(script) &&
       /emit_lines not-launched ''/.test(script) && /record_put "\$\(emit_lines started ''\)"/.test(script) &&
       briefs[0] === briefs[1] && /\n- For `PASS`, one line `CHECKED: <the files you read and what you judged them against>`\.\n/.test(briefs[0]),
     "066 peer step literals",
+  );
+
+  // The peer step is one text read by every harness: a Muse session reads the
+  // Codex mirror. So the mirrors may differ only in how a role is spawned.
+  const stepLines = [codexStep, pluginsStep].map((text) => text.split("\n"));
+  const differing = stepLines[0].map((line, i) => (line === stepLines[1][i] ? "" : line)).filter(Boolean);
+  check(
+    "the two mirrors' peer steps differ only in the line that spawns a peer's role and the name of the caller's wait",
+    stepLines[0].length === stepLines[1].length &&
+      differing.length === 2 &&
+      differing[0].startsWith("Each peer is a role of its own: a tool invocation issued in the same batch as the Reviewer's spawn") &&
+      differing[1].startsWith("Set the caller-side tool wait "),
+    JSON.stringify(differing.map((line) => line.slice(0, 60))),
   );
 
   const n = legOk + legFail - before;

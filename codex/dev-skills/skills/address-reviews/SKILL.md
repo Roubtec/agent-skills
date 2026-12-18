@@ -10,7 +10,7 @@ Address the review feedback on **several pull requests at once**, fanning each P
 Explicit Codex invocation uses `$address-reviews`; natural-language equivalents are fine.
 
 This skill is the parallel batch front-end for `address-review`.
-It does **not** re-implement review-addressing — it sets up one isolated worktree per entry and uses `address-review`'s delegated fix and publish procedures, with a fresh orchestrator-owned reviewer and best-effort `claude` second opinion between them.
+It does **not** re-implement review-addressing — it sets up one isolated worktree per entry and uses `address-review`'s delegated fix and publish procedures, with a fresh orchestrator-owned reviewer and best-effort peer second opinions between them.
 Each batch entry is either a **PR number** (resolve the PR head, preferring a usable same-named local branch before falling back to `origin`) or a **local branch name** (work *your* local ref, which `address-review` step 1 then reconciles against the PR head without discarding local work) — see "Resolving and checking out each entry" for the local-first rule that keeps a locally-rebased branch from being silently replaced by a stale `origin` copy.
 It borrows its worktree machinery (isolation model, Session Bootstrap, adaptive throttling, cleanup) wholesale from `address-tasks` — **read that skill for the rationale behind those pieces**; only the deltas are spelled out here.
 
@@ -24,7 +24,7 @@ Everything here follows from one fact: **the PRs already exist**, so we modify e
   Distinct PR heads can run concurrently from the start (subject to throttling), and entries that resolve to the same head branch must still be serialized.
   The rebase path is the exception: stacked entries follow the base-before-dependent order below.
 - **Per-PR guidance comes from `address-review`, but the parallel orchestrator owns the phases.**
-  A rebaser subagent puts the entry on its freshest base, a fix subagent runs `delegated-fix`, a second rebaser lands those fixes on the base as it then stands, and a separate fresh reviewer and concurrent best-effort `claude` peer check the returned packet; fix-up/re-review rounds follow as needed, each with its own pre-review rebase; only an entry that clears the review gate gets a `publish-reviewed` subagent — and gets it the moment it clears, since publication is per entry rather than a batch barrier.
+  A rebaser subagent puts the entry on its freshest base, a fix subagent runs `delegated-fix`, a second rebaser lands those fixes on the base as it then stands, and a separate fresh reviewer and the concurrent best-effort peers check the returned packet; fix-up/re-review rounds follow as needed, each with its own pre-review rebase; only an entry that clears the review gate gets a `publish-reviewed` subagent — and gets it the moment it clears, since publication is per entry rather than a batch barrier.
   The peer wiring in standalone `address-review` is not inherited because `delegated-fix` stops before review.
 - **A leafy branch stack is the expected outcome and is fine.**
   Parallel fixes leave the PR branches diverged.
@@ -52,7 +52,7 @@ Parsing is **lenient** — accept commas, `&`, `#` prefixes, and free word order
 | `push` | Passed through to every passing entry's publisher with `address-review`'s meaning: publish in full, but **ping no reviewer**. Use it to publish the batch quietly, without summoning fresh review rounds. |
 | `rebase on top of <target>` | Rebase every entry onto **this** target — a branch name or an exact commit — instead of onto each entry's own base ref; a stacked dependent still goes onto its **parent's new tip**. Read `rebase-arguments.md` first, per the stub below. |
 | `no-rebase` | **Do not rebase** — you run neither of the two rebase points for any entry, so each branch is addressed and published on the base it already sits on. It is per-invocation; a single entry sits out only because the invocation prose said so. Read `rebase-arguments.md` first, per the stub below. |
-| `peer-opinions=off` | Disable the best-effort peer disposition reviews for the whole batch: the `claude` peer and `review-cycle`'s optional second peer, Muse. They are on by default, including in hands-off mode. |
+| `peer-opinions=off` | Disable the best-effort peer disposition reviews for the whole batch: every peer `review-cycle`'s roster lists. They are on by default, including in hands-off mode. |
 | `ping-codex` | Passed through to each publisher with `address-review`'s meaning: a dedicated `@codex review` comment after a real push. Implies `push`. |
 | `ping-claude` | Passed through likewise: a dedicated `@claude review` comment after a real push. Implies `push`. |
 | `ping-copilot` | Passed through likewise: a Copilot review request after a real push. Implies `push`. |
@@ -153,9 +153,9 @@ In brief, all idempotent:
    An `orphan=` line names a leftover directory under the base that holds content and no registered worktree, and a `quarantined=` line one that `wt-bootstrap` moved aside: the script deleted neither, so name each in the final summary and never remove one yourself.
 2. **Confirm GitHub API access.**
    `gh auth status` must succeed for every run because each subagent must read review threads (the `git ls-remote` probe checks git remote access, not the API).
-3. **Preflight every peer once for the batch, unless `peer-opinions=off`,** in this main working tree, per the `review-cycle` skill's peer preflight: `peer.sh preflight --provider claude`, and `--provider muse` for the optional second peer.
-   Never repeat the probes inside entries.
-   Unavailability does not block the batch; retain its reason for one final-summary note.
+3. **Ask the peer roster once for the batch, unless `peer-opinions=off`,** in this main working tree, per the `review-cycle` skill's peer step: `peer.sh roster`, in that skill's folder.
+   Never ask again inside entries.
+   A peer it calls unusable does not block the batch; retain its reason for one final-summary note.
 4. **`git fetch origin`** to refresh remote-tracking refs.
    This updates `origin/*` only — it never moves a local branch or rewrites a worktree — so it is safe for branch entries (which work the local ref regardless) and keeps `origin/*` roughly current for orientation.
    Lease safety does **not** rest on it: the expected-OID lease is taken against the head ref that `address-review` re-fetches exactly at the publication boundary, which is what makes the comparison sound even when this ref has since gone stale.
@@ -319,17 +319,17 @@ Either condition failing means redrive or resume that entry, never silent adopti
 
 ### Phase B — fresh review
 
-Spawn one fresh `explorer` Reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch a `claude` peer, and the Muse second peer beside it, each unless disabled, absent, or unavailable.
+Spawn one fresh `explorer` Reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch every peer the roster lists, each unless disabled or found unavailable since.
 Complete every required fix-up and re-review in that wave before releasing dependents into Phase A, so an ordinary parent fix-up changes the tip that dependents are later pinned to rather than leaving already-reviewed dependents on the old tip; a parent tip changed again by a later rerun goes through **Descendant invalidation** above.
 Give it the verbatim review items and proposed dispositions from that PR's packet, its **pinned** effective review base (the OID that entry's latest rebase landed on, from the packet — or, where no rebase ran for it, the effective base you pinned for it at setup by the rule above — the invocation-named target's own pinned OID on a `no-rebase` batch where the invocation named one, else the commit its `baseRefName` resolved to; never `origin/<base>` or a bare `baseRefName`), branch, and worktree path — never the fixer's reasoning.
 Use `address-review` step 6's reviewer contract.
 It edits nothing and reports Pass or numbered Issues.
 
-Give the peer those same inputs verbatim, not the fixer's reasoning or the Reviewer's execution steps.
+Give every peer those same inputs verbatim, not the fixer's reasoning or the Reviewer's execution steps.
 Read the `review-cycle` skill's *The peer step* before the batch's first peer launch: every rule it states binds this batch whole, later additions included.
 Launch from each entry's worktree; an auth/usage failure on a classify-at-first-invocation attempt makes that peer unavailable for all later entries and rounds.
 Share that section's one session-local adaptive throttle across every entry and round in this batch, queue launches it holds, and surface every step-down in the batch summary.
-Always wait for the Reviewer; when a peer was launched, wait for it too before deciding this entry's outcome, otherwise carry the disabled or unavailable outcome forward explicitly.
+Always wait for the Reviewer, and for every peer that was launched, before deciding this entry's outcome; carry a disabled or unavailable outcome forward explicitly.
 Decide each entry's round by the `review-cycle` gate, relaying findings verbatim per that skill.
 Every rule that skill states under *The loop and its gates* binds this loop whole, later additions included — the no-latched-flags rule among them, for whatever an entry carries into its final summary and publication, which must describe that entry's final state rather than a condition some round latched.
 
@@ -344,7 +344,7 @@ The `review-cycle` round cap bounds each entry, counting every fix-up regardless
 
 ### Publication
 
-Unless the run is `no-push` (local-only), spawn a fresh `worker` publisher only for an entry that cleared the `review-cycle` gate; pass its final packet, Reviewer Pass, and explicit peer outcome.
+Unless the run is `no-push` (local-only), spawn a fresh `worker` publisher only for an entry that cleared the `review-cycle` gate; pass its final packet, Reviewer Pass, and explicit peer outcomes.
 How one PR is published — push, thread replies and resolves, Summary comment, pings — is the `address-review` skill's step 7 and the helpers it runs: the publisher carries that out, and this section holds only what a batch adds.
 **Publish as ready.**
 Launch that publisher the moment the entry's own gate passes, and hold nothing for a batch-level publish barrier: no entry waits on a sibling except through the stack ordering below.

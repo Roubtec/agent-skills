@@ -41,8 +41,8 @@ Each `ping-*` flag, when supplied, means what the `address-review` skill's argum
 It summons each reviewer by its own action and answers one line per reviewer; report any it did not summon, and never issue an `unconfirmed` request again or post an `@copilot review` comment in its place.
 
 For any code-writing decision, whether generic or review-derived, the optional `peer-opinions=off` flag disables cross-harness second opinions.
-Otherwise, lazily run the `review-cycle` skill's peer preflight once per run, in the orchestrator's main working tree, when the first resolution needs an implementation.
-Decision-only sessions perform no preflight and mention no peer forfeit in their summary.
+Otherwise, lazily ask the `review-cycle` skill's peer roster once per run, in the orchestrator's main working tree, when the first resolution needs an implementation.
+Decision-only sessions ask no roster and mention no peer forfeit in their summary.
 
 ## The core loop
 

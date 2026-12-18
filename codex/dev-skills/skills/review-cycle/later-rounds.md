@@ -7,8 +7,8 @@ Its rules are part of **The loop and its gates** and bind wherever that section 
 ## Relaying a round's findings
 
 **Verbatim relay:** do not summarize, merge, or rewrite feedback.
-When another fix round is needed, give the fresh fixer the complete available results verbatim as separately labeled blocks so it can reconcile overlap or conflict: `Reviewer findings`, and `Peer (<provider>) findings` for the Peer, under the provider name its launch was given.
-A second peer's report travels as its own `Peer (muse) findings` block, never merged into the Peer's.
+When another fix round is needed, give the fresh fixer the complete available results verbatim as separately labeled blocks so it can reconcile overlap or conflict: `Reviewer findings`, and one `Peer (<provider>) findings` block for each peer that reported, under the provider name its launch was given.
+A peer's report is never merged into another's.
 A pushed-back peer claim is adjudicated by the next fresh Reviewer.
 Where the Reviewer passed and the peer blocked on the same fact (or the reverse), tell the fixer outright that the channels agree on the substance and differ only on severity — it visibly shortens deliberation.
 That is framing, not a gate change: a grounded finding keeps its existing force.

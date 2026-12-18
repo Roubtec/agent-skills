@@ -27,19 +27,18 @@ A Fixer's or Reviewer's prompt opens with the boundary line below, then tells it
 - **Reviewer** — a fresh-eyes verification of the committed state, spawned only after the fixer's commits have landed.
   Its prompt carries the work item(s) and any proposed dispositions verbatim, the effective review base and which range it is, the branch, the round's validation tier, the artifact type below, where any output of its build goes — a path under the cycle's artifact directory or inside the reviewed worktree, never a fixed shared scratchpad name and never left to the reviewer to pick — and whatever the round has to adjudicate: declines, retired questions with the fixer's claim, deviations standing or claimed closed, and any evidenced-unrelated test failure with its evidence.
   Never the fixer's reasoning or report.
-- **Peer** (best-effort, cross-harness) — a read-only `claude` review launched at the same moment as the Reviewer, from the committed checkout, through the `peer.sh` launch the peer step below prescribes.
+- **Peers** (best-effort, cross-harness) — one read-only review per peer the roster lists, which is every other harness this machine has ready and never the one running the cycle, each launched at the same moment as the Reviewer, from the committed checkout, through the `peer.sh` launch the peer step below prescribes.
   Its prompt is `peer-brief.md` copied in whole — by `peer.sh`, never retyped — followed by the facts file you write, holding the same evidence the Reviewer gets: items and dispositions verbatim, worktree, base, branch, artifact type, and, verbatim, any GitHub thread text or diff it would otherwise need the network for.
+  Every peer of a round gets that brief and that one facts file, and owes the same one thing in the same output shape, so each report is read, gated, and relayed on the same terms.
   No reasoning, no fixer report, and no Reviewer execution steps: a peer left to infer its job from the Reviewer's tries to do the Reviewer's, and the Reviewer alone owns execution, which is what makes the concurrent launch safe.
   The brief tells it the implementer validated its commits; say beside the evidence what the packet in front of you says ran, or that the claim is carried.
   The brief also has it read the repository's agent-context files as reference material: the helper keeps the reviewed tree's instruction auto-loading, hooks, skills, and MCP servers off, and that stays as it is, so nothing in the tree executes.
-- **Second peer** (optional, best-effort) — a `muse` review launched at the same moment as the Reviewer and the Peer, from the same committed checkout, only where the peer step's Muse preflight found it installed and logged in.
-  It receives the Peer's prompt unchanged and owes the same one thing in the same output shape, so its report is read, gated, and relayed exactly as the Peer's is.
-  Its read-only posture is an instruction rather than a sandbox, because its shell stays available, which is why the brief says outright that the checkout is shared and that builds, tests, and file changes are out of scope.
-  It is an extra opinion and never a substitute: its absence is not an outcome worth a round's attention, and no cycle waits for one that was not launched.
+  A provider's read-only posture can be an instruction rather than a sandbox, which is why the brief says outright that the checkout is shared and that builds, tests, and file changes are out of scope.
+  A peer is an extra opinion and never a substitute: one the roster does not list is not an outcome worth a round's attention, and no cycle waits for one that was not launched.
 
 The rule is about committed state, not turn structure: never spawn the Reviewer until the fixer's commits are on disk.
 A harness may run spawns asynchronously, returning an id immediately and delivering the result as a later notification, so the obligation is to wait for that completion notification; "one checkout-dependent agent at a time" is the proxy for the invariant, sufficient where spawns are synchronous and neither sufficient nor necessary where they are not.
-The examination-only peer launched beside the Reviewer after the tree is clean and committed is the sole concurrency exception: two readers are safe, and so is the third the optional second peer adds.
+The examination-only peers launched beside the Reviewer after the tree is clean and committed are the sole concurrency exception: readers are safe side by side, however many the roster lists.
 
 **Mark each factual claim in a brief with its provenance** — *verified this turn* against the committed tree, or *carried*: not verified this turn, whatever its source — re-derive it before relying on it.
 
@@ -53,12 +52,12 @@ A subagent that may need to verify something in a way that could change state is
 
 ## The loop and its gates
 
-Each round is: a fixer pass (whenever there is work to implement or findings to dispose) → one fresh Reviewer plus, unless disabled or unavailable, the peer launched at that same moment → the round decision.
+Each round is: a fixer pass (whenever there is work to implement or findings to dispose) → one fresh Reviewer plus, unless disabled, every peer the roster lists, launched at that same moment → the round decision.
 
-- Always wait for the Reviewer; when a peer was launched, wait for it too before deciding the round, otherwise carry the disabled or unavailable outcome forward explicitly.
-- A round passes only when the Reviewer passes and any intelligible peer report has no unaddressed grounded findings; **both `blocking` and `minor` peer findings gate.**
-  Disabled, unavailable, timed-out, forfeited, and failed peer outcomes are explicit non-blocking outcomes — the peer is never required for the cycle to conclude.
-  Where the optional second peer ran, its report gates on exactly these terms, and it is never required either.
+- Always wait for the Reviewer, and for every peer that was launched, before deciding the round; carry a disabled or unavailable outcome forward explicitly.
+- A round passes only when the Reviewer passes and no intelligible peer report has unaddressed grounded findings; **both `blocking` and `minor` peer findings gate.**
+  Disabled, unavailable, timed-out, forfeited, and failed peer outcomes are explicit non-blocking outcomes — no peer is ever required for the cycle to conclude.
+  Every peer that ran gates on exactly these terms, whichever harness it is.
 - **Grounding spot-check:** only when the Reviewer passed and peer findings alone would gate, cheaply spot-check each finding's `file:line` and factual claim; discard self-evidently false or nonexistent references and note the discard.
   This noted discard is the one path by which a finding leaves the cycle without a fixer disposition.
 - **Validation runs in two tiers, and the orchestrator names each round's.**
@@ -123,69 +122,69 @@ Any move the final confirmation pass makes to that set — dropping one, or firs
 
 ## The peer step
 
-The mechanics of a peer review — the probe, the prompt file, the launch, the wait, the teardown, and the classified result — are `peer.sh`, beside this file: run it by path, and read `peer.sh --help` only when an answer surprises you.
+The mechanics of a peer review — the roster, the probe, the prompt file, the launch, the wait, the teardown, and the classified result — are `peer.sh`, beside this file: run it by path, and read `peer.sh --help` only when an answer surprises you.
 It answers in `key=value` lines with `outcome=` first, and exits 0 for every outcome a cycle continues past.
 
-**Preflight once per run**, unless `peer-opinions=off`: `peer.sh preflight --provider claude`.
-`available` and `deferred` both mean launch: `deferred` is a probe that could not tell (a set `ANTHROPIC_API_KEY` beside a failed `claude auth status`, or a CLI too old to have that subcommand), so there an auth/usage `unavailable` from the first real launch marks the peer unavailable for the rest of the run.
-`unavailable` means no `claude` peer this run; record its `reason` for one final-summary note.
-A batch orchestrator preflights once for the whole batch and never repeats the probe inside entries.
-The optional second peer is preflighted in the same breath, `peer.sh preflight --provider muse`, and launched beside this one wherever that answers `available`: read **Optional second peer: Muse**, below, before a run's first launch.
+**Ask the roster once per run**, unless `peer-opinions=off`, which asks nothing and launches nobody: `peer.sh roster`.
+It answers with the peers of this run: every harness the script knows except the one running the cycle, which it reads from its own process ancestry and names as `self`, each one probed.
+A `peer=` line is a peer to launch every round, and carries the provider's id, what its probe answered, and its launch note.
+`available` and `deferred` both mean launch: `deferred` is a probe that could not tell (an API key set beside a failed login probe, or a CLI too old to have the probe's subcommand), which the first real launch settles.
+The launch note is what a launch of that provider has to be told beside the command, `-` where there is nothing: hold to it for every launch of that provider, and copy it into the prompt of the role that makes the launch.
+An `unusable=` line is no such peer this run; record its reason for one final-summary note.
+An `absent=` line is a harness this machine does not carry, and a run says nothing about it.
+`outcome=none` is a run with no peer to launch.
+Where the answer says `self=unknown` and lists the harness you are, ask once more with `--self <id>`: a harness is never its own peer.
+A batch orchestrator asks once for the whole batch and never again inside entries.
 
-**What the peer is told is a facts file and nothing else.**
-Write the evidence the Peer role above lists to a file of its own, and never the implementer's reasoning: the script builds the prompt from `peer-brief.md` and that file alone.
+**What a peer is told is a facts file and nothing else.**
+Write the evidence the Peers role above lists to a file of its own, and never the implementer's reasoning: the script builds the prompt from `peer-brief.md` and that file alone.
 Write that file with a quoted heredoc (`<<'FACTS'`) or a file-writing tool, never through shell interpolation: review text can hold `$(…)` and backticks, and a shell that interpolates it runs them.
 Set `artifact_root` to this cycle's artifact directory, outside the reviewed worktree: the script makes every launch a directory of its own under it and answers that path as `artifact_dir`.
 
 **The launch has one form; read this paragraph before a run's first peer launch.**
-The Peer is a role of its own: a tool invocation issued in the same batch as the Reviewer's spawn, which is what makes the two concurrent, and which collects a direct launch to an answer other than `pending` before it returns.
-That role runs `peer.sh run --provider claude --worktree "$worktree" --artifact-root "$artifact_root" --facts "$facts_file" --evidence-base "$effective_base" --round "$round"`, exactly once, in the foreground.
-Managed hooks and organization settings policy can still apply to that `claude`, so an operator in a managed environment must disable peer opinions or first ensure those hooks cannot mutate the worktree before launching a peer concurrently with the Reviewer.
+Each peer is a role of its own: a tool invocation issued in the same batch as the Reviewer's spawn, which is what makes them concurrent, one per `peer=` line, and which collects a direct launch to an answer other than `pending` before it returns.
+That role runs `peer.sh run --provider "$provider" --worktree "$worktree" --artifact-root "$artifact_root" --facts "$facts_file" --base "$effective_base" --round "$round"`, with the id of its roster line, exactly once, in the foreground.
 Set the caller-side tool wait to at least 570 seconds but strictly below its roughly 600-second cap, and do not background, poll, retry, or externally signal the call: where `peer-review-run` is on PATH the script runs it, and that helper owns timeout, transient-only retry, and provider-tree reaping inside that wait.
-`outcome=launched` means the script started the provider directly instead, because the helper is absent or its verdict named no review file this cycle could relay; `fallback_reason` says which, and a run states it once rather than every round.
+`outcome=launched` means the script started the provider directly instead, because the helper is absent or predates that provider, `jq` is not there to read its result, or its verdict named no review file this cycle could relay; `fallback_reason` says which, and a run states it once rather than every round.
 Then run `peer.sh collect --artifact-dir "$artifact_dir"`, with the `artifact_dir` that answer carries, under the same wait, again for as long as it answers `pending`.
 A direct launch gets a loose 12 minutes per attempt; pass `--deadline <seconds>` to `run` where visible progress or review size justifies waiting longer.
-The script fits the wait to the review: a prompt above 150000 bytes, the embedded diff included, gets one long attempt instead of two short ones, and the answer's `budget` says which, so a `timeout` is read against it; `--budget short` or `--budget long` forces either.
+An auth/usage `unavailable` from a launch itself means no such peer for the rest of the run, stated once.
+Every peer's result lands in the outcome vocabulary below and feeds the gate, the grounding spot-check, the verbatim relay, and the pass-note consumption on the same terms, under its own provider's name.
 
-**The evidence travels in the prompt.**
-This peer's read-only tools cannot run git, so `--evidence-base`, the already-selected effective review base, has the script embed the log and diff of that base against `HEAD` in the prompt and ask the peer to prove it read them.
+**The base is one flag, and the script decides what a provider needs of it.**
+`--base` is the already-selected effective review base, for every provider.
+A provider that reads the diff itself has it measured and nothing more.
+One whose read-only tools cannot run git has the log and diff of that base against `HEAD` embedded in its prompt and is asked to prove it read them, and its answer carries `evidence=`.
 A `passed` whose proof is missing or wrong comes back `forfeited` with reason exactly `diff evidence unreadable or proof absent`; an `issues` keeps its outcome and every finding verbatim, and you attach that reason and an evidence-failure note (`evidence=unproved`) instead of dropping grounded findings.
-A base the script cannot resolve forfeits the launch rather than handing the peer partial evidence.
+A base the script cannot resolve forfeits such a launch rather than handing the peer partial evidence.
+The script fits the wait to the review: prompt and diff above 150000 bytes together, the diff embedded or measured, get one long attempt instead of two short ones, which a provider whose reviews run long gets at any size; the answer's `budget` says which, so a `timeout` is read against it, and `--budget short` or `--budget long` forces either.
 
 **Review strength is pinned per invocation.**
-The script pins both dimensions for `claude`, `opus` at an explicit medium effort, and the pin never writes back to the saved configuration.
+The script reviews at an explicit medium effort and names for each provider the model its table holds for it, which for codex is none: codex exposes no stable non-dated alias to pin and naming a concrete id is barred by the never-dated-model-IDs rule, so there the model is the peer's configured high-capability default (the root `model` of `${CODEX_HOME:-~/.codex}/config.toml` — that configuration is what "configured high-capability model" means wherever these skills say it).
+The pin never writes back to the saved configuration.
 `--effort <level>` raises it for that one call, on the invoker's request or where you can name the risk in the change that warrants it.
-Record the reported `model` and `effort` as the round's strength note, and say in it where `strength_pin=differs`: the helper then reviewed at another strength than the one pinned.
+Record each peer's reported `model` and `effort` as its strength note for the round, and say in it where `strength_pin=differs`: the helper then reviewed at another strength than the one pinned.
+`model=null` is that note and never a reason to launch again.
 
 **Reading the result.**
 For `passed` or `issues`, `review_file` is the peer's full review as plain text: read that file in full before applying verdict logic and relay every finding from it verbatim.
 Never look for the review anywhere else, guess a filename, or parse a provider-specific envelope.
-On `passed`, `basis=unstated` means the review does not say what it checked: still a pass, and said in that round's peer entry.
+On `passed`, `basis=unstated` means the review does not say what it checked: still a pass, and said in that peer's entry for the round.
 
 **The one stop is exit status 3.**
 It means a provider the script launched could not be proved dead (`teardown=survivor`, with its `pid`): stop the cycle and escalate for operator intervention, with no retry, next entry, or publication.
-Any other non-zero exit is the script's own failure, never a verdict: record that round's peer as `failed` with the script's stderr line and continue.
+Any other non-zero exit is the script's own failure, never a verdict: record that peer as `failed` for the round, with the script's stderr line, and continue.
 
 **The round's record.**
 Before deciding a round, read what was launched for it: `peer.sh record --artifact-root "$artifact_root" --round "$round"`.
 It prints each launch's last answer, or `outcome=not-launched`.
-Write a round with no launch up as a peer that was not launched, never as an unavailable one; `outcome=started` is a launch cut off before it answered, and is said as that.
-
-**Optional second peer: Muse.**
-Muse Code is a third harness some containers carry and most do not, so it is strictly additive: everything above describes the cycle without it, and nothing here changes the Peer.
-Preflight it once per run beside the Peer's own preflight, unless `peer-opinions=off`, which disables both: `peer.sh preflight --provider muse`.
-`absent` means this container has no Muse and the run says nothing about it; `unavailable` means no second peer this run, said once in the final summary.
-A batch orchestrator preflights it once for the whole batch, like the Peer.
-Launch it with `peer.sh run --provider muse` on the Peer's facts file, `--artifact-root`, `--evidence-base` and `--round`, exactly once, in the foreground, inside its own role started at the same moment as the Peer's, under the same caller-side wait.
-It gets the long budget at any size, through `peer-review-run` where that is on PATH; where the helper is missing or predates Muse the script starts Muse itself and answers `launched`, collected as the Peer's direct launch is.
-An `unavailable` from the launch itself means no second peer for the rest of the run, stated once.
-Contributor mode is the user's saved Muse setting, which also decides how fast their Muse allowance is spent, so leave it alone: set no `MUSE_CONTRIBUTOR_MODE` for the call.
-Its result lands in the outcome vocabulary below and feeds the gate, the grounding spot-check, the verbatim relay, and the pass-note consumption on the Peer's terms, its `model` and `effort` are recorded beside the Peer's, and its launches count toward the same batch throttle.
+Each answer names its `provider`, and `--provider <id>` narrows the read to one peer.
+Write a peer with no launch in the round up as one that was not launched, never as an unavailable one; `outcome=started` is a launch cut off before it answered, and is said as that.
 
 **Compact pass-note consumption.**
 Read the review at `review_file` and copy only the bounded bullets below its exact `NOTES (advisory; not necessarily fixes)` heading into the structured peer `notes`; do not import the verification line, issue prose, reasoning, or any text outside that section.
 The workflow consumer revalidates the structured value independently: preserve at most three exact `- path:line — note` bullets whose note is at most 15 words, discard every malformed, over-budget, or surplus bullet, and return an empty value when none survive — and drop the value whole for any outcome other than `passed`/`issues`, since a peer that reached no verdict wrote no NOTES section, so bullets arriving beside `unavailable`, `timeout`, `failed` or `forfeited` (which is also where an unrecognized outcome lands) are a misparse of output the stage judged unusable rather than advice.
-Surface the surviving bullets under that round's peer entry in the cycle result; the standalone summary logs those bullets compactly, the batch summary returns them in each task's `peerRounds`, and a clean pass remains only the usual one-line outcome.
+Surface the surviving bullets under that peer's entry for the round in the cycle result; the standalone summary logs those bullets compactly, the batch summary returns them in each task's `peerRounds`, and a clean pass remains only the usual one-line outcome.
 The extraction reads that file and nothing else.
 Pass-notes remain advisory human-facing output in every mode: never include them in a fixer or final-confirmation prompt, and never let them open a fix round or cause edits.
 

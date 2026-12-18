@@ -37,7 +37,7 @@ Trust yourself to extract intent, then sanity-check against the PR.
 | `no-push` | **Local-only run** — make commits, but perform no PR-side communication: no push, no replies/resolves, no summary comment, no ping. It makes **exactly one** PR write, the single documented exception: the disposition record comment of "The durable disposition record" below. The final report still captures every disposition so a later push turn can replay it. |
 | `push` | Push the branch to the PR's head ref and perform all PR-side communication (replies, resolves, summary comment) — but **ping no reviewer**. Use it to publish fixes quietly, without summoning a fresh review round. |
 | `hands-off` | Run with no user interaction — best-effort to completion, documenting every skipped/blocked item in the final report. See "Hands-off mode". Typically how a parallel review orchestrator invokes this skill in a subagent. |
-| `peer-opinions=off` | Disable every best-effort peer second opinion for this run: the `claude` peer and `review-cycle`'s optional second peer, Muse. By default each runs beside every fresh Reviewer round while it remains available. |
+| `peer-opinions=off` | Disable every best-effort peer second opinion for this run: every peer `review-cycle`'s roster lists. By default each runs beside every fresh Reviewer round while it remains available. |
 | `ping-codex` | After a push that advances the PR branch, post a dedicated top-level `@codex review` comment to summon a fresh review round. |
 | `ping-claude` | After a push that advances the PR branch, post a dedicated top-level `@claude review` comment. |
 | `ping-copilot` | After a push that advances the PR branch, request a fresh Copilot review (a reviewer request; needs gh ≥ 2.88.0) — **never** an `@copilot review` comment, which drives Copilot's coding agent (it can start editing the branch) rather than its reviewer. |
@@ -68,7 +68,7 @@ Ping the named bot(s) if any were named (filtered to contributors when `ping-con
 
 Where this run does its work is **chosen, not configured**: standing on the branch it works there in place, and from anywhere else it works in a git worktree, leaving the main checkout free for branch management while the run proceeds.
 Orchestration does not change with the mode.
-You remain the main-loop orchestrator in every one of them, so the interactive channel — ambiguous dispositions, conflict confirmation, PR-identity doubt — is preserved exactly as it is; all that moves is the location the fixers, the Reviewer, the peer, and the publication push are pointed at.
+You remain the main-loop orchestrator in every one of them, so the interactive channel — ambiguous dispositions, conflict confirmation, PR-identity doubt — is preserved exactly as it is; all that moves is the location the fixers, the Reviewer, the peers, and the publication push are pointed at.
 Architecture's *one checkout-dependent agent at a time* rule follows the working location too: in worktree mode the subagents share that worktree rather than the main checkout, and the invariant it protects — never spawn the reviewer until the fixer's commits are on disk — is untouched.
 
 Pick the mode once, after step 1 has resolved the PR and **before** step 1's reconciliation: that reconciliation can fast-forward a branch, so it has to run where the work will happen.
@@ -138,7 +138,7 @@ A run that halts instead — a blocker, an unresolved conflict, a failed publica
 ## Architecture
 
 At top level, address ordinary feedback **inline** and delegate only large or independent rework — plus every rebase, which is delegated whatever its size.
-Then hand verification to a **fresh, independent reviewer subagent** and, by default, the independent best-effort peers this container has ready: `claude`, and `review-cycle`'s optional second peer, Muse.
+Then hand verification to a **fresh, independent reviewer subagent** and, by default, the independent best-effort peers this machine has ready, which are the ones `review-cycle`'s peer roster lists.
 
 Three top-level subagent roles plus the CLI peers:
 
@@ -146,9 +146,8 @@ Three top-level subagent roles plus the CLI peers:
   Skip it for small surgical fixes you can do directly.
 - **Reviewer** (default before any push) — a fresh `explorer` subagent that receives every unresolved thread, standalone item, and gathered CI lane verbatim, plus the proposed disposition labels, but **not** your implementation reasoning; it independently confirms that each disposition is sound in the committed code and performs a quality pass on the changed files.
   This is the `review-cycle` skill's Reviewer role.
-- **Peers (`claude`, and Muse where available; best-effort)** — the `review-cycle` skill's cross-harness peer step: a read-only CLI review launched beside the Reviewer with the same disposition context but no implementation reasoning, one per peer whose preflight answered `available` or `deferred`.
+- **Peers (best-effort)** — the `review-cycle` skill's cross-harness peer step: a read-only CLI review launched beside the Reviewer with the same disposition context but no implementation reasoning, one per peer its roster lists.
   Read *The peer step* there before the first peer launch: every rule it states binds here whole, later additions included; a coherent, grounded finding is first-class.
-  Read it to its end, since the optional second peer is defined after the first one's launch rules.
 - **Rebaser** (default, once per rebase point that is not a proved no-op) — a fresh subagent that performs one of step 2's rebase points under `review-cycle` → "The delegated rebase step", and hands back the pinned effective base, the before/after tips, and any halt.
   It is the only role here that rewrites history, and it is never also the fixer.
   In `delegated-fix` the role belongs to the batch orchestrator rather than to this run, for the reasons "Delegated modes for the worktree orchestrator" gives.
@@ -158,7 +157,7 @@ Three top-level subagent roles plus the CLI peers:
 > The invariant is about committed state, not turn structure: **never spawn the reviewer until the fixer's commits are on disk.**
 > A reviewer racing unfinished work can inspect an empty or partial branch and falsely pass it.
 > A harness may run spawns asynchronously, returning an id immediately and delivering the result as a later notification, so wait for that completion, close the subagent, then spawn the next; keeping two checkout-dependent subagents out of the same natural-language turn or tool-call batch is a **proxy** for the invariant — sufficient where spawns are synchronous, and neither sufficient nor necessary where they are not.
-> The sole concurrency exception is the examination-only peers, `claude` and Muse, launched beside the Reviewer after the tree is clean and committed: readers are safe side by side, while the Reviewer alone owns build/typecheck execution.
+> The sole concurrency exception is the examination-only peers launched beside the Reviewer after the tree is clean and committed: readers are safe side by side, while the Reviewer alone owns build/typecheck execution.
 >
 > Fix-up and re-review spawns follow the `review-cycle` skill's fresh-spawn rule — always a fresh subagent spawn, never `send_input` to continue a prior worker or reviewer.
 
@@ -188,7 +187,7 @@ Codex subagents must not be assumed to spawn nested subagents.
   **Step 2's rebase points are not yours in this mode.**
   The orchestrator runs each point as its own rebaser around this mode (`address-reviews` → "Phase A — initial fix"), and the invocation arrives with `no-rebase` plus the pinned effective base its pre-fix rebaser landed on, or the one the orchestrator pinned at setup where no rebase ran for this entry: carry that OID into the packet as this entry's effective review base, and rebase nothing yourself.
   This mode reaches neither step 7 nor step 8, so it posts **no** disposition record and makes no PR write at all: the packet goes back to the orchestrator, which owns the record for an entry that ends without publishing (`address-reviews` → "Publication").
-- **`publish-reviewed`** — receive that packet plus a fresh external reviewer's Pass verdict and the peer outcome (satisfying the `review-cycle` gate), verify the packet still matches the clean committed `HEAD`, then run only step 7 and return step 8's report.
+- **`publish-reviewed`** — receive that packet plus a fresh external reviewer's Pass verdict and the peer outcomes (satisfying the `review-cycle` gate), verify the packet still matches the clean committed `HEAD`, then run only step 7 and return step 8's report.
   Refuse to edit code, re-triage, or publish without this complete passing review gate.
   Because it does reach step 8, a publication that aborts here leaves that entry's disposition record — the orchestrator posts none of its own for an entry whose publisher ran.
 
@@ -211,8 +210,8 @@ A subagent that may need to verify something in a way that could change state is
    Without it you cannot read threads, reply, resolve, or comment.
 3. **Record the starting branch and tip SHA** so you can describe exactly what changed in the final report and recover if needed.
    In worktree mode this records where the main checkout stood at invocation, which the run then leaves alone — it is not something to restore, and by the end it may no longer be true.
-4. **Preflight every peer once for a standalone run, unless `peer-opinions=off`,** per the `review-cycle` skill's peer preflight: `peer.sh preflight --provider claude`, and `--provider muse` for the optional second peer.
-   Skip these probes in `delegated-fix` and `publish-reviewed`: `address-reviews` preflights once in its shared bootstrap and supplies the peer outcomes.
+4. **Ask the peer roster once for a standalone run, unless `peer-opinions=off`,** per the `review-cycle` skill's peer step: `peer.sh roster`, in that skill's folder.
+   Skip it in `delegated-fix` and `publish-reviewed`: `address-reviews` asks once in its shared bootstrap and supplies the peer outcomes.
 
 ### Step 1 — Resolve and verify the PR
 
@@ -386,25 +385,25 @@ With those validation instructions, hand it the path any build or check output m
 Never leave the choice to the fixer.
 This Fixer runs before step 6, so it never receives the prompt that cycle composes: brief it under `review-cycle`'s Fixer contract whole — every rule that skill states for a Fixer binds here, later additions included — rather than importing named rules one at a time.
 
-In `delegated-fix` mode, do not spawn a Fixer or Reviewer, do not launch the peer, and rebase nothing; the batch orchestrator owns both review paths and both of step 2's rebase points.
+In `delegated-fix` mode, do not spawn a Fixer or Reviewer, do not launch a peer, and rebase nothing; the batch orchestrator owns both review paths and both of step 2's rebase points.
 Perform the fixes directly, leave the worktree clean with all intended changes committed, return the review packet defined above, and stop here.
 
 ### Step 6 — Verify with a fresh reviewer
 
 Once fixes are committed and the worktree is clean, run the `review-cycle` skill's verification loop on this branch (artifact type `code`).
-Its roles — the fresh Reviewer spawn and the best-effort peers launched beside it, `claude` and Muse where available — are defined there and are not restated here.
+Its roles — the fresh Reviewer spawn and the best-effort peers launched beside it, one per peer the roster lists — are defined there and are not restated here.
 Every rule that skill states under *The peer step* and *The loop and its gates* binds this run whole, later additions included; the no-latched-flags rule applies to whatever this run carries into step 8's report and the Summary comment.
-The peer preflight outcomes from step 0 and `peer-opinions=off` carry into the cycle.
+The roster's answer from step 0 and `peer-opinions=off` carry into the cycle.
 
 This skill's deltas on the cycle:
 
-- The work items are every unresolved thread and standalone item verbatim, and every CI lane step 3 gathered — its identity as step 3 gathers it, its details URL, the log tail or the explicit logs-unavailable marker step 3 recorded, the cause found, and any fix made for it — each with its proposed disposition label (actionable-fixed / already-addressed / push-back / follow-up-task / ambiguous, or the CI disposition step 4 gave a lane), plus the effective review base, the branch, and the **working location** — its absolute path in worktree mode, so the Reviewer and the peer read the tree the fixes landed in rather than the main checkout.
+- The work items are every unresolved thread and standalone item verbatim, and every CI lane step 3 gathered — its identity as step 3 gathers it, its details URL, the log tail or the explicit logs-unavailable marker step 3 recorded, the cause found, and any fix made for it — each with its proposed disposition label (actionable-fixed / already-addressed / push-back / follow-up-task / ambiguous, or the CI disposition step 4 gave a lane), plus the effective review base, the branch, and the **working location** — its absolute path in worktree mode, so the Reviewer and the peers read the tree the fixes landed in rather than the main checkout.
   The effective review base is the **pinned OID** step 2's latest rebase point landed on — the same commit every delegated range is taken against; a point skipped as a proved no-op was pinned all the same, and that pin is the commit it landed on; under `no-rebase`, where nothing was pinned, pin the target the rebase would have used, once here instead, with `pr-branch.sh pin-base`.
   A `rebase on top of <target>` target still standing — named by the request and not discarded by `no-rebase`, which suppresses the rebase and not the target — is pinned with `--target '<target>'` (quoted as ONE argument), which resolves it in this checkout and fetches nothing.
   Where that reports `unresolved`, stop and report it rather than substituting anything: `baseRefName` is the target only where the request named NONE, never the fallback for one that failed to resolve.
   Otherwise — the request having named none — pin `baseRefName` with `--repo <owner>/<repo> --base <baseRefName>`, which fetches it fresh from the PR's own repository and moves no branch.
   Never a bare ref name or an `origin/<base>`, not even where it stops on `no-remote`: those resolve a same-named local branch or a stale remote-tracking ref.
-  Neither the Reviewer nor the peer gets your implementation reasoning, drafted rationale, or the fixer's report.
+  Neither the Reviewer nor a peer gets your implementation reasoning, drafted rationale, or the fixer's report.
 - The Reviewer independently verifies every disposition: fixes and already-addressed claims must hold in the committed code; push-backs must be technically justified rather than convenient dismissals; follow-up-task items must point at a committed task file that genuinely covers the concern, with the follow-up itself justified under step 4's conditions — never an evasion of a cheap fix — and its queued or deferred placement consistent with step 5; ambiguous items must genuinely require an authoritative decision.
   It may reclassify any item.
 - When a round fails, re-triage the affected comments before the cycle's next fresh Fixer round.
@@ -420,8 +419,8 @@ Otherwise:
 Do not enter publication unless step 6's review cycle passed its gate.
 An outstanding grounded peer finding returns to step 6 while rounds remain, or stops publication at the cap.
 
-In `publish-reviewed` mode, first require the supplied review packet, a fresh external reviewer Pass, the peer outcome satisfying that same gate, and a clean committed `HEAD` equal to the packet's final SHA.
-If any differ or the peer outcome is missing, stop; do not re-triage or publish stale work.
+In `publish-reviewed` mode, first require the supplied review packet, a fresh external reviewer Pass, the peer outcomes satisfying that same gate, and a clean committed `HEAD` equal to the packet's final SHA.
+If any differ or a peer outcome is missing, stop; do not re-triage or publish stale work.
 
 Publication runs in the working location: the re-check, the resolved push remote/ref, and the push itself all read and write that tree and its `HEAD`, never the main checkout.
 

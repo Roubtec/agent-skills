@@ -186,13 +186,13 @@ For each task file in the input set:
    Apply `review-cycle`'s packet hard-check before adopting it: `git status --porcelain` empty **and** no Git operation in progress — check `git rev-parse --git-path rebase-merge` and `rebase-apply` for an existing path, plus `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`, since a tree left mid-rebase or mid-cherry-pick prints empty porcelain.
    Either condition failing means redrive or resume that implementer, never silent adoption.
    If the implementer hit a blocker it could not resolve, stop and surface it to the user before spawning a reviewer.
-6. **Only after step 5, spawn the reviewer agent** with a fresh prompt (see Reviewer Agent section) and launch the peer second opinion at the same moment (unless unavailable or `peer-opinions=off`).
-   Always wait for the reviewer before triage, and also wait for the peer when one was launched.
+6. **Only after step 5, spawn the reviewer agent** with a fresh prompt (see Reviewer Agent section) and launch the peer second opinions at the same moment (unless `peer-opinions=off`), one per peer the roster lists.
+   Always wait for the reviewer before triage, and for every peer that was launched.
    The gate is the implementer's commits being on disk — you share one working tree, so a reviewer started before the commit reviews an unfinished branch; keeping it out of the implementer's turn or parallel tool block is only the **proxy** for that gate.
 7. **Evaluate the reviewer's report:**
    - If the report says the branch is **empty / has no implementation / shows an empty diff**, do not trust it at face value — that is the signature of a race (reviewer started before the implementer committed) or a wrong-branch checkout, not a real gap.
      Verify with `git diff --name-only <base>...HEAD`; if the work is actually present, spawn a fresh reviewer and use that verdict instead.
-   - If the own reviewer **passes** and the peer has no unaddressed grounded findings under the protocol below: proceed to step 8.
+   - If the own reviewer **passes** and no peer has unaddressed grounded findings under the protocol below: proceed to step 8.
    - If either feedback source has issues: enter the feedback loop (see below).
 8. **Run the pre-PR collision guard below.**
    If this branch collides, do not open its PR; deconflict the flagged new claimant and send the changed branch through fresh review again.
@@ -238,8 +238,8 @@ Read *The peer step* there before the first peer launch: every rule it states bi
 
 Deltas for this serialized skill:
 
-- The peer's worktree is the orchestrator's single shared repository checkout path, not a separately created git worktree; launch it from the committed task checkout at the same moment as the own reviewer, with the relevant task content verbatim and the base branch or commit range in its prompt.
-- Every implementer round counts toward the feedback-loop cap, whichever reviewer triggered it; invoke the peer on every round while it remains available, and mention an unavailable or forfeited peer once in the final summary.
+- A peer's worktree is the orchestrator's single shared repository checkout path, not a separately created git worktree; launch each from the committed task checkout at the same moment as the own reviewer, with the relevant task content verbatim and the base branch or commit range in its prompt.
+- Every implementer round counts toward the feedback-loop cap, whichever reviewer triggered it; invoke every peer the roster lists on every round while it remains available, and mention an unavailable or forfeited peer once in the final summary.
 
 ## Feedback Loop
 
@@ -251,12 +251,12 @@ When either reviewer reports material issues:
 
 1. **Spawn a new implementer agent** (on its own, as in step 4) with:
    - The original task file content.
-   - Both the own reviewer's and peer's numbered findings verbatim as two labeled blocks; omit only a peer report forfeited under the `review-cycle` protocol.
+   - The own reviewer's numbered findings and each peer's, verbatim, as separately labeled blocks; omit only a peer report forfeited under the `review-cycle` protocol.
    - The branch name (same as before).
    - Instruction to address each finding specifically and report what was fixed.
    - The same project context and validation instructions as the original implementer prompt.
-2. Once the fix-up implementer's commits are on disk — wait for its completion — **spawn a new reviewer agent** and launch the peer per the protocol above to re-check (same fresh prompt structure as before; never concurrent with the fix-up implementer).
-3. Repeat until the own reviewer passes and the peer has no unaddressed grounded findings under the protocol above.
+2. Once the fix-up implementer's commits are on disk — wait for its completion — **spawn a new reviewer agent** and launch the peers per the protocol above to re-check (same fresh prompt structure as before; never concurrent with the fix-up implementer).
+3. Repeat until the own reviewer passes and no peer has unaddressed grounded findings under the protocol above.
 4. **Cap the feedback loop at the `review-cycle` skill's round cap.**
    If issues persist at the cap, stop iterating and do not open a PR for this task.
    Surface the outstanding findings clearly to the user in the final summary and ask for guidance on how to proceed.
@@ -296,7 +296,7 @@ After completing the batch, provide a concise summary:
 
 - Which tasks were implemented and their PR links.
 - How many review iterations each task required (and whether any hit the cap).
-- Whether the peer participated; if it was unavailable or forfeited any rounds, note the reason once without treating it as a failure.
+- Which peers participated; if one was unavailable or forfeited any rounds, note the reason once without treating it as a failure.
 - Any observations outside the task descriptions worth flagging.
 - The main-checkout cleanliness report: what appeared, what disappeared, and what was pre-existing — carried with the claim bound that section states, never as an assurance the batch left the tree untouched.
 - Any blockers or uncertainties that remain.
