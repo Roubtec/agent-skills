@@ -366,6 +366,7 @@ for f in plugins/dev-skills/skills/review-cycle/peer.sh codex/dev-skills/skills/
 done
 OUT="$(bash "$SHIPPED" --help 2>&1)"
 has "1: the helper prints its contract" "$OUT" "peer.sh preflight --provider"
+has "1: ...the roster's lines among it" "$OUT" "peer=<id> TAB <available|deferred> TAB <launch note, or ->"
 has "1: ...which names the one stop" "$OUT" "Exit status: 0 for every outcome above; 3 when a provider this script"
 has "1: ...says a failed handoff started no provider" "$OUT" "fails its identity handoff started no provider"
 has "1: ...and gives collect a default wait that fits the caller's tool wait" "$OUT" "wait up to --wait seconds (default 520)"
@@ -421,7 +422,12 @@ usage_case "neither facts nor prompt" run --provider codex --worktree "$REPO" --
 usage_case "both facts and prompt" run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --prompt-file "$FACTS"
 has "2: ...named as the choice it is" "$OUT" "give --facts or --prompt-file, not both"
 usage_case "an empty facts file" run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts /dev/null
-usage_case "claude without an evidence base" run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS"
+usage_case "claude without a base" run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS"
+has "2: ...told which flag names it" "$OUT" "--provider claude needs --base <ref>"
+usage_case "claude with a base beside a complete prompt, which has nowhere to embed the diff" run --provider claude --worktree "$REPO" --artifact-dir "$A" --prompt-file "$FACTS" --base "$BASE_OID"
+usage_case "a roster for a harness the script does not know" roster --self gemini
+has "2: ...told the ones it does" "$OUT" "(known: codex claude muse, or unknown)"
+usage_case "a roster whose self has no value" roster --self
 usage_case "an evidence base beside a complete prompt" run --provider codex --worktree "$REPO" --artifact-dir "$A" --prompt-file "$FACTS" --evidence-base "$BASE_OID"
 usage_case "a deadline that is not a number" run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline soon
 usage_case "a flag with no value" run --provider
@@ -1521,6 +1527,109 @@ reason="
 OUT="$(bash "$SHIPPED" --help 2>&1)"
 has "9: the contract states the size threshold" "$OUT" "Up to 150000"
 has "9: ...and the record's two answers that are not review outcomes" "$OUT" "So \`started\` is a launch that was"
+
+# --- 10: the roster, and one base flag for every provider ------------------------------
+TAB="$(printf '\t')"
+line_of() { printf '%s\n' "$OUT" | grep -E "^(peer|unusable|absent)=$1($TAB|\$)"; } # <id>: that provider's roster line
+kinds() { printf '%s\n' "$OUT" | sed -E -n 's/^(peer|unusable|absent)=([a-z]*).*/\1:\2/p' | tr '\n' ' '; }
+BIN="$ALL"
+fresh
+OUT="$(peer roster --self claude)"
+is "10: a roster answers in the script's shape, the harness named by --self first" "$?|$(printf '%s\n' "$OUT" | head -n 3 | tr '\n' '|')" "0|outcome=peers|self=claude|self_source=flag|"
+is "10: ...and lists every other provider, in the script's order, the harness itself left out" "$(kinds)" "peer:codex peer:muse "
+is "10: a provider to launch says what its preflight answered and, with nothing to tell its launch, a dash" "$(line_of codex)" "peer=codex${TAB}available${TAB}-"
+has "10: ...or what a launch of it has to be told" "$(line_of muse)" "peer=muse${TAB}available${TAB}Set no \`MUSE_CONTRIBUTOR_MODE\` for the call"
+has "10: ...all of it on that one line" "$(line_of muse)" "an instruction and not a sandbox"
+is "10: every line is a key and a value" "$(printf '%s\n' "$OUT" | grep -c -v '^[a-z_]*=.')" 0
+OUT="$(peer roster --self codex)"
+is "10: a cycle codex runs asks claude and muse" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
+has "10: ...and is told what a claude launch has to know" "$(line_of claude)" "peer=claude${TAB}available${TAB}Managed hooks and organization settings policy can still apply"
+OUT="$(peer roster --self muse)"
+is "10: a cycle muse runs asks codex and claude, and never itself" "$(val self)|$(kinds)" "muse|peer:codex peer:claude "
+OUT="$(peer roster --self unknown)"
+is "10: a harness that names itself unknown leaves nobody out" "$(val self)|$(val self_source)|$(kinds)" "unknown|flag|peer:codex peer:claude peer:muse "
+
+printf 'Not\tlogged in\n' >"$STEER/codex.login"
+echo "not logged in to muse" >"$STEER/muse.usage"
+OUT="$(CODEX_API_KEY='' peer roster --self claude)"
+is "10: a provider whose probe fails is unusable, with the probe's reason on its line" "$?|$(first)|$(line_of codex)" "0|outcome=none|unusable=codex${TAB}Not logged in"
+is "10: ...a quiet one too, once its binary is there" "$(line_of muse)" "unusable=muse${TAB}not logged in to muse"
+OUT="$(CODEX_API_KEY=k peer roster --self claude)"
+is "10: a probe that could not tell is a peer to launch, marked deferred" "$(first)|$(line_of codex)" "outcome=peers|peer=codex${TAB}deferred${TAB}-"
+BIN="$BARE"
+OUT="$(peer roster --self claude)"
+is "10: a missing codex is unusable, and a missing muse only absent" "$?|$(first)|$(line_of codex)|$(line_of muse)" "0|outcome=none|unusable=codex${TAB}missing binary|absent=muse"
+OUT="$(peer roster --self codex)"
+is "10: ...as a missing claude is unusable" "$(kinds)" "unusable:claude absent:muse "
+BIN="$ALL"
+[ ! -e "$STEER/helper.calls" ] && [ ! -e "$STEER/codex.count" ] && [ ! -e "$STEER/claude.count" ] && [ ! -e "$STEER/muse.count" ]
+ok "10: no roster launched a review" $?
+
+# Without --self the harness is read from the script's own ancestry: a fake
+# /proc, built from the sourced helper's PID upwards by `node`.
+ancestry() { # <commands...>
+	rm -rf "$WORKDIR/aproc"
+	(
+		export APROC="$WORKDIR/aproc"
+		PATH="$ALL:/usr/bin:/bin" bash -c '
+			source "$1"
+			PEER_PROC_ROOT="$APROC"
+			node() { # <pid> <parent pid> <comm> [<exe link target>]
+				mkdir -p "$APROC/$1"
+				printf "%s (%s) S %s 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0\n" "$1" "$3" "$2" >"$APROC/$1/stat"
+				printf "%s\n" "$3" >"$APROC/$1/comm"
+				[ -z "${4:-}" ] || ln -s "$4" "$APROC/$1/exe"
+			}
+			shift
+			eval "$1"' peer-test "$HELPER" "$@"
+	)
+}
+fresh
+OUT="$(ancestry 'node $$ 900 bash /usr/bin/bash; node 900 7 bash /usr/bin/bash; node 7 1 claude /home/t/.local/share/claude/versions/2.1.352; node 1 0 docker-init; main roster')"
+is "10: an ancestor whose command name is a harness is the one running the cycle" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse "
+OUT="$(ancestry 'node $$ 3 bash /usr/bin/bash; node 3 1 sh /usr/bin/dash; node 1 0 exe /usr/local/bin/muse; main roster')"
+is "10: ...as is one known only by the name of its executable" "$(val self)|$(val self_source)|$(kinds)" "muse|ancestry|peer:codex peer:claude "
+OUT="$(ancestry 'node $$ 1 bash /usr/bin/bash; node 1 0 codex /usr/local/lib/codex/codex-linux-sandbox; main roster')"
+is "10: ...at PID 1 of a sandbox too" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
+OUT="$(ancestry 'node $$ 900 bash; node 900 901 codex; node 901 7 "bash) S 7 (claude" /usr/bin/bash; node 7 1 claude; node 1 0 docker-init; main roster')"
+is "10: the nearest harness decides, past a command name that holds a parenthesis: a codex started from a claude session is codex" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
+OUT="$(ancestry 'node $$ 900 bash /usr/bin/bash; node 900 1 claude-wrapper /opt/tools/mycodex; node 1 0 init /usr/sbin/muse-init; main roster')"
+is "10: no ancestor that is a harness leaves nobody out" "$?|$(val self)|$(val self_source)|$(kinds)" "0|unknown|none|peer:codex peer:claude peer:muse "
+OUT="$(ancestry 'node $$ 900 bash; main roster')"
+is "10: nor does an ancestry that cannot be read to its end, which is no error" "$?|$(first)|$(val self)|$(val self_source)" "0|outcome=peers|unknown|none"
+OUT="$(ancestry 'node $$ 900 bash; node 900 $$ sh; main roster')"
+is "10: ...nor one that never ends" "$?|$(val self)" "0|unknown"
+OUT="$(ancestry 'node $$ 900 bash; node 900 1 claude; main roster --self muse')"
+is "10: --self is believed over the ancestry" "$(val self)|$(val self_source)|$(kinds)" "muse|flag|peer:codex peer:claude "
+# Where there is no /proc the ancestry is read from ps, whose command name may be a path.
+OUT="$(ancestry 'PEER_PROC_ROOT=""; ps() { case "$*" in *"-p $$") echo "  900 -bash" ;; *"-p 900") echo "    1 /Users/t/.local/bin/claude" ;; *) return 1 ;; esac; }; main roster')"
+is "10: without /proc the harness is the ancestor ps names" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse "
+OUT="$(ancestry 'PEER_PROC_ROOT=""; ps() { return 1; }; main roster')"
+is "10: ...and where ps cannot answer either, the harness is unknown and the roster still answers" "$?|$(first)|$(val self)" "0|outcome=peers|unknown"
+
+# --base is the one flag a caller passes: the provider decides what it does.
+fresh
+echo '"opus"' >"$STEER/helper.model"
+proof zebracrossing >"$STEER/helper.review"
+OUT="$(peer run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base "$BASE_OID")"
+is "10: under --base claude has the diff embedded and its proof checked" "$(first)|$(val evidence)|$(val diff_bytes)|$(grep -c '^BEGIN EMBEDDED GIT EVIDENCE$' "$A/peer-review.prompt")" "outcome=passed|proved||1"
+fresh
+echo '"opus"' >"$STEER/helper.model"
+OUT="$(peer run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base "$BASE_OID")"
+is "10: ...so a claude pass without that proof is forfeited under --base as well" "$(first)|$(val reason)" "outcome=forfeited|$UNPROVED"
+fresh
+OUT="$(peer run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base no-such-ref)"
+is "10: ...and a base that names no commit forfeits the claude launch" "$(first)|$(val reason)" "outcome=forfeited|diff evidence could not be rendered: no-such-ref names no commit"
+SMALL_DIFF="$(git -C "$REPO" diff "$BASE_OID...HEAD" | wc -c | tr -d ' ')"
+for provider in codex muse; do
+	fresh
+	OUT="$(peer run --provider "$provider" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base "$BASE_OID")"
+	is "10: under --base $provider has the diff measured and nothing embedded" "$(first)|$(val evidence)|$(val diff_bytes)|$(grep -c 'EMBEDDED GIT EVIDENCE' "$A/peer-review.prompt")" "outcome=passed||$SMALL_DIFF|0"
+	fresh
+	proof zebracrossing >"$STEER/helper.review"
+	OUT="$(peer run --provider "$provider" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --evidence-base "$BASE_OID")"
+	is "10: ...and --evidence-base still embeds it for $provider" "$(first)|$(val evidence)|$(val diff_bytes)" "outcome=passed|proved|"
+done
 
 if [ "$fails" -gt 0 ]; then
 	printf 'review-cycle peer helper test: %d/%d checks FAILED.\n' "$fails" "$checks" >&2

@@ -2876,13 +2876,15 @@ const PEER_LAUNCH_CHECKS = 18;
   );
   // The exact helper call, moved out of both mirrors' prose. Its arguments as
   // a provider receives them are asserted against a stub in the shell suite;
-  // this holds the source line, so the per-provider budget and the model rule
-  // (claude names `opus`, codex and muse name none) cannot change unnoticed.
+  // this holds the source line and the providers' rows, so the per-provider
+  // budget, the model rule (claude names `opus`, codex and muse name none) and
+  // what each makes of --base cannot change unnoticed.
   check(
     "the script carries the exact peer-review-run call, each provider's budget, and each side's model rule",
     script.includes('peer-review-run --provider "$PROVIDER" --worktree "$WORKTREE" --prompt-file "$ADIR/peer-review.prompt" --artifact-root "$ADIR/peer-review-run" $BUDGET --model "$MODEL" --effort "$EFFORT"') &&
       script.includes('peer-review-run --provider "$PROVIDER" --worktree "$WORKTREE" --prompt-file "$ADIR/peer-review.prompt" --artifact-root "$ADIR/peer-review-run" $BUDGET --effort "$EFFORT"') &&
-      /\n\tcodex\) BUDGET="--timeout 260" MODEL="" MANUAL=1 ;;\n\tclaude\) BUDGET="--timeout 260" MODEL=opus MANUAL=1 ;;\n\tmuse\) BUDGET="--timeout 540 --attempts 1" MODEL="" MANUAL=0 ;;\n/.test(script) &&
+      /\nPROVIDERS='codex\|0\|measure\|--timeout 260\|\|1\|\nclaude\|0\|embed\|--timeout 260\|opus\|1\|[^\n|]+\nmuse\|1\|measure\|--timeout 540 --attempts 1\|\|0\|[^\n|]+'\n/.test(script) &&
+      /\n\twhile IFS='\|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL LAUNCH_NOTE; do\n/.test(script) &&
       /\nEFFORT=medium\n/.test(script) &&
       /\nSCHEMA='powbox\.peer-review-run\/v1'\n/.test(script),
     "helper call in the script",
