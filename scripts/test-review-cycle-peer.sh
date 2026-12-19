@@ -1741,9 +1741,10 @@ ok "11: no probe launched a review" $?
 
 fresh
 OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
+RC=$?
 is "11: agy is reviewed through peer-review-run, as one long attempt with no model named" "$(cat "$STEER/helper.calls")" \
 	"--provider agy --worktree $REPO --prompt-file $A/peer-review.prompt --artifact-root $A/peer-review-run --timeout 540 --attempts 1 --effort medium"
-is "11: ...and its pass is a pass, its review the file the helper names" "$?|$(first)|$(val provider)|$(val path)|$(val budget)|$(val review_file)" \
+is "11: ...and its pass is a pass, its review the file the helper names" "$RC|$(first)|$(val provider)|$(val path)|$(val budget)|$(val review_file)" \
 	"0|outcome=passed|agy|helper|long|$A/peer-review-run/session/attempt-1/review.txt"
 fresh
 echo unavailable >"$STEER/helper.mode"
