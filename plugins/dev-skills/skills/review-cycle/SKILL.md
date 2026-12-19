@@ -125,13 +125,15 @@ It answers in `key=value` lines with `outcome=` first, and exits 0 for every out
 
 **Ask the roster once per run**, unless `peer-opinions=off`, which asks nothing and launches nobody: `peer.sh roster`.
 It answers with the peers of this run: every harness the script knows except the one running the cycle, which it reads from its own process ancestry and names as `self`, each one probed.
-A `peer=` line is a peer to launch every round, and carries the provider's id, what its probe answered, and its launch note.
+A `peer=` line is a peer to launch every round, and carries the provider's id, what its probe answered, which launch's `unavailable` ends it for the run, and its launch note.
 `available` and `deferred` both mean launch: `deferred` is a probe that could not tell (an API key set beside a failed login probe, or a CLI too old to have the probe's subcommand), which the first real launch settles.
+The third field reads an auth/usage `unavailable` from a launch of that peer: under `first`, one from its first real launch of the run marks the peer unavailable for the rest of the run, stated once, and under `any`, one from whichever launch does.
+Under `never`, and from a later launch under `first`, it is that round's outcome and no more: the next round launches the peer again.
 The launch note is what a launch of that provider has to be told beside the command, `-` where there is nothing: hold to it for every launch of that provider, and copy it into the prompt of the role that makes the launch.
 An `unusable=` line is no such peer this run; record its reason for one final-summary note.
 An `absent=` line is a harness this machine does not carry, and a run says nothing about it.
 `outcome=none` is a run with no peer to launch.
-Where the answer says `self=unknown` and lists the harness you are, ask once more with `--self <id>`: a harness is never its own peer.
+Where the answer says `self=unknown` and lists the harness you are, leave your own line out of the run: a harness is never its own peer.
 A batch orchestrator asks once for the whole batch and never again inside entries.
 
 **What a peer is told is a facts file and nothing else.**
@@ -146,7 +148,7 @@ Set the caller-side Bash/tool wait to at least 570 seconds but strictly below it
 `outcome=launched` means the script started the provider directly instead, because the helper is absent or predates that provider, `jq` is not there to read its result, or its verdict named no review file this cycle could relay; `fallback_reason` says which, and a run states it once rather than every round.
 Then run `peer.sh collect --artifact-dir "$artifact_dir"`, with the `artifact_dir` that answer carries, under the same wait, again for as long as it answers `pending`.
 A direct launch gets a loose 12 minutes per attempt; pass `--deadline <seconds>` to `run` where visible progress or review size justifies waiting longer.
-An auth/usage `unavailable` from a launch itself means no such peer for the rest of the run, stated once.
+An auth/usage `unavailable` from a launch itself is read by the third field of that peer's roster line.
 Every peer's result lands in the outcome vocabulary below and feeds the gate, the grounding spot-check, the verbatim relay, and the pass-note consumption on the same terms, under its own provider's name.
 
 **The base is one flag, and the script decides what a provider needs of it.**
@@ -158,7 +160,9 @@ A base the script cannot resolve forfeits such a launch rather than handing the 
 The script fits the wait to the review: prompt and diff above 150000 bytes together, the diff embedded or measured, get one long attempt instead of two short ones, which a provider whose reviews run long gets at any size; the answer's `budget` says which, so a `timeout` is read against it, and `--budget short` or `--budget long` forces either.
 
 **Review strength is pinned per invocation.**
-The script reviews at an explicit medium effort and names for each provider the model its table holds for it, which for codex is none: codex exposes no stable non-dated alias to pin and naming a concrete id is barred by the never-dated-model-IDs rule, so there the model is the peer's configured high-capability default (the root `model` of `${CODEX_HOME:-~/.codex}/config.toml` — that configuration is what "configured high-capability model" means wherever these skills say it).
+The script reviews at an explicit medium effort and names a model only for a provider its table holds one for.
+For codex it holds none: codex exposes no stable non-dated alias to pin and naming a concrete id is barred by the never-dated-model-IDs rule, so there the model is the peer's configured high-capability default (the root `model` of `${CODEX_HOME:-~/.codex}/config.toml` — that configuration is what "configured high-capability model" means wherever these skills say it).
+Where the table holds none, a direct launch may still ask for a model stronger than the provider's default, and does without it where the provider refuses: the answer's `model` line is what that launch named, and is missing where it named none.
 The pin never writes back to the saved configuration.
 `--effort <level>` raises it for that one call, on the invoker's request or where you can name the risk in the change that warrants it.
 Record each peer's reported `model` and `effort` as its strength note for the round, and say in it where `strength_pin=differs`: the helper then reviewed at another strength than the one pinned.

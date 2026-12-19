@@ -2874,15 +2874,18 @@ const PEER_LAUNCH_CHECKS = 20;
     "peer launch form",
   );
   check(
-    "each mirror asks the roster once per run for its peers, and names no provider to probe or to launch",
+    "each mirror asks the roster once per run for its peers, reads a launch's `unavailable` by its roster line, and names no provider to probe or to launch",
     [codexStep, pluginsStep].every(
       (text) =>
         /\*\*Ask the roster once per run\*\*, unless `peer-opinions=off`, which asks nothing and launches nobody: `peer\.sh roster`\.\n/.test(text) &&
         /\nA `peer=` line is a peer to launch every round/.test(text) &&
+        /\nThe third field reads an auth\/usage `unavailable` from a launch of that peer: under `first`, one from its first real launch of the run marks the peer unavailable for the rest of the run, stated once, and under `any`, one from whichever launch does\.\nUnder `never`, and from a later launch under `first`, it is that round's outcome and no more: the next round launches the peer again\.\n/.test(text) &&
+        /\nAn auth\/usage `unavailable` from a launch itself is read by the third field of that peer's roster line\.\n/.test(text) &&
+        /\nWhere the answer says `self=unknown` and lists the harness you are, leave your own line out of the run: a harness is never its own peer\.\n/.test(text) &&
         /\nAn `unusable=` line is no such peer this run; record its reason for one final-summary note\.\n/.test(text) &&
         /\nAn `absent=` line is a harness this machine does not carry, and a run says nothing about it\.\n/.test(text) &&
         /\nA batch orchestrator asks once for the whole batch and never again inside entries\.\n/.test(text) &&
-        !/peer\.sh preflight|--provider (?:codex|claude|muse)\b/.test(text),
+        !/peer\.sh preflight|--provider (?:codex|claude|muse)\b|--self/.test(text),
     ) &&
       [prose, pluginsProse].every((text) => !/\bmuse\b|second peer/i.test(text)),
     "roster in the peer step",
@@ -2890,14 +2893,15 @@ const PEER_LAUNCH_CHECKS = 20;
   // The exact helper call, moved out of both mirrors' prose. Its arguments as
   // a provider receives them are asserted against a stub in the shell suite;
   // this holds the source line and the providers' rows, so the per-provider
-  // budget, the model rule (claude names `opus`, codex and muse name none) and
-  // what each makes of --base cannot change unnoticed.
+  // budget, the model rule (claude names `opus`, codex and muse name none),
+  // what each makes of --base and which launch's `unavailable` ends each for
+  // the run cannot change unnoticed.
   check(
     "the script carries the exact peer-review-run call, each provider's budget, and each side's model rule",
     script.includes('peer-review-run --provider "$PROVIDER" --worktree "$WORKTREE" --prompt-file "$ADIR/peer-review.prompt" --artifact-root "$ADIR/peer-review-run" $BUDGET --model "$MODEL" --effort "$EFFORT"') &&
       script.includes('peer-review-run --provider "$PROVIDER" --worktree "$WORKTREE" --prompt-file "$ADIR/peer-review.prompt" --artifact-root "$ADIR/peer-review-run" $BUDGET --effort "$EFFORT"') &&
-      /\nPROVIDERS='codex\|0\|measure\|--timeout 260\|\|1\|\nclaude\|0\|embed\|--timeout 260\|opus\|1\|[^\n|]+\nmuse\|1\|measure\|--timeout 540 --attempts 1\|\|0\|[^\n|]+'\n/.test(script) &&
-      /\n\twhile IFS='\|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL LAUNCH_NOTE; do\n/.test(script) &&
+      /\nPROVIDERS='codex\|0\|measure\|--timeout 260\|\|1\|never\|\nclaude\|0\|embed\|--timeout 260\|opus\|1\|never\|[^\n|]+\nmuse\|1\|measure\|--timeout 540 --attempts 1\|\|0\|any\|[^\n|]+'\n/.test(script) &&
+      /\n\twhile IFS='\|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL DROPS LAUNCH_NOTE; do\n/.test(script) &&
       /\nEFFORT=medium\n/.test(script) &&
       /\nSCHEMA='powbox\.peer-review-run\/v1'\n/.test(script),
     "helper call in the script",
