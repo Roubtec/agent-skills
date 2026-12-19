@@ -95,7 +95,7 @@ function check(name, cond, detail) {
 // BEFORE the assertion itself, so it does not count). Bump it deliberately
 // when adding or removing one — that is the point: the number is the
 // assertion.
-const CHECKS_PER_LEG = 265;
+const CHECKS_PER_LEG = 267;
 
 // Every scenario runs inside its own guard. A scenario that THROWS — an
 // unexpected shape, a cycle that blew up — is recorded as a failed check and
@@ -112,11 +112,12 @@ async function scenario(name, fn) {
 }
 
 // The single-peer scenarios below predate the peer roster and are about one
-// provider's stage, so they run as the container most runs see: Muse not
-// installed. Its preflight answers `absent`, which drops it for the run with no
-// round entry — the roster scenario at the end is where it answers.
-const museAbsent = (agent) => async (prompt, opts) =>
-  opts && opts.label === "peer-preflight:muse" ? { outcome: "absent", detail: "" } : agent(prompt, opts);
+// provider's stage, so they run as the container most runs see: neither Muse
+// nor Antigravity installed. Each one's preflight answers `absent`, which drops
+// it for the run with no round entry — the roster scenario at the end is where
+// they answer.
+const quietPeersAbsent = (agent) => async (prompt, opts) =>
+  opts && (opts.label === "peer-preflight:muse" || opts.label === "peer-preflight:agy") ? { outcome: "absent", detail: "" } : agent(prompt, opts);
 
 // Load the marked section and hand back `runReviewCycle`, bound to a scripted
 // `agent`. Fail loudly if the markers moved, so this cannot silently pass
@@ -1792,7 +1793,7 @@ for (const name of WORKFLOWS) {
         if (label === "peer:codex#1") return { outcome: "passed", findings: [], notes, detail: "" };
         return null;
       };
-      const loaded = loadCycle(src, museAbsent(summaryAgent));
+      const loaded = loadCycle(src, quietPeersAbsent(summaryAgent));
       return { result: await loaded.runReviewCycle({ ...CYCLE, peer: "on" }), fixPrompts };
     };
     const noteMarker = "- src/example.js:7 — Naming could be clearer.";
@@ -1855,7 +1856,7 @@ for (const name of WORKFLOWS) {
       if (label === "ground#1") return { verdicts: [] };
       return null;
     };
-    const issuesLoaded = loadCycle(src, museAbsent(issuesAgent));
+    const issuesLoaded = loadCycle(src, quietPeersAbsent(issuesAgent));
     const issuesResult = await issuesLoaded.runReviewCycle({ ...CYCLE, peer: "on" });
     check(
       "advisory notes beside an issues verdict stay in peerRounds and out of every later fixer input",
@@ -1882,7 +1883,7 @@ for (const name of WORKFLOWS) {
       if (label === "ground#1") return { verdicts: [] };
       return null;
     };
-    const fallbackLoaded = loadCycle(src, museAbsent(fallbackAgent), (line) => fallbackLogs.push(String(line)));
+    const fallbackLoaded = loadCycle(src, quietPeersAbsent(fallbackAgent), (line) => fallbackLogs.push(String(line)));
     const fallbackResult = await fallbackLoaded.runReviewCycle({ ...CYCLE, peer: "on" });
     const fallbackLines = fallbackLogs.filter((line) => /direct launch taken/.test(line));
     check(
@@ -1907,7 +1908,7 @@ for (const name of WORKFLOWS) {
       return null;
     };
     const nullModelLogs = [];
-    const nullModelResult = await loadCycle(src, museAbsent(nullModelAgent), (line) => nullModelLogs.push(String(line))).runReviewCycle({ ...CYCLE, peer: "on" });
+    const nullModelResult = await loadCycle(src, quietPeersAbsent(nullModelAgent), (line) => nullModelLogs.push(String(line))).runReviewCycle({ ...CYCLE, peer: "on" });
     check(
       "a helper result reporting model: null is recorded as the applied strength and triggers no fallback",
       nullModelResult.verdict === "pass" && nullModelResult.rounds === 1 &&
@@ -1949,7 +1950,7 @@ for (const name of WORKFLOWS) {
       if (label === "peer-preflight:codex") return { outcome: "available", detail: "" };
       return null;
     };
-    const deadStageResult = await loadCycle(src, museAbsent(deadStageAgent), () => {}).runReviewCycle({ ...CYCLE, peer: "on" });
+    const deadStageResult = await loadCycle(src, quietPeersAbsent(deadStageAgent), () => {}).runReviewCycle({ ...CYCLE, peer: "on" });
     check(
       "a peer stage that never reported back is recorded with the read that tells a cut-off launch from one never made",
       deadStageResult.verdict === "pass" && deadStageResult.peerRounds.length === 1 && deadStageResult.peerRounds[0].outcome === "forfeited" &&
@@ -1977,7 +1978,7 @@ for (const name of WORKFLOWS) {
         }
         return deadStageAgent(prompt, opts);
       };
-      const result = await loadCycle(src, museAbsent(recordAgent), () => {}).runReviewCycle({ ...CYCLE, peer: "on" });
+      const result = await loadCycle(src, quietPeersAbsent(recordAgent), () => {}).runReviewCycle({ ...CYCLE, peer: "on" });
       return { entry: result.peerRounds[0], verdict: result.verdict, reads, handed };
     };
     const recovered = await recordRun({ outcome: "passed", findings: [], notes: "", detail: "", reason: "provider exited 0 with an explicit pass verdict", teardownFailure: false, basis: "stated", budget: "budget=long prompt_bytes=4521 diff_bytes=160946" });
@@ -2076,7 +2077,7 @@ for (const name of WORKFLOWS) {
         if (label.startsWith("peer:codex#")) return JSON.parse(JSON.stringify(peerResult));
         return base(prompt, opts);
       };
-      const { runReviewCycle } = loadCycle(src, museAbsent(agent));
+      const { runReviewCycle } = loadCycle(src, quietPeersAbsent(agent));
       return runReviewCycle({ ...CYCLE, peer: "on" });
     };
     const survivor = { outcome: "failed", findings: [], notes: "", detail: "PID 4711 still answered kill -0 after KILL", reason: "", teardownFailure: true };
@@ -2153,7 +2154,9 @@ for (const name of WORKFLOWS) {
   //     unusable, or broken costs the round nothing but its own entry; and the
   //     peers-off round is the one it always was. Each drive scripts the two
   //     providers independently, so a check that passes for the wrong provider
-  //     has the other one's script to fail against.
+  //     has the other one's script to fail against. The third, `agy`, is absent
+  //     from every drive that does not script its preflight, as it is from most
+  //     machines, so those drives also hold that it leaves no trace.
   await scenario("32. the peer roster asks every provider independently and none of them is required", async () => {
     const drive = async (peers, cycleOverrides) => {
       const calls = [];
@@ -2173,6 +2176,7 @@ for (const name of WORKFLOWS) {
         if (label.startsWith("packet#")) return { measured: true, dirty: [], operation: "", detail: "" };
         if (label.startsWith("review#")) return { ...OK };
         if (label.startsWith("ground#")) return peers[label] || { verdicts: [] };
+        if (label === "peer-preflight:agy" && !(label in peers)) return { outcome: "absent", detail: "missing binary" };
         const script = peers[label];
         if (script instanceof Error) throw script;
         return script === undefined ? null : JSON.parse(JSON.stringify(script));
@@ -2256,8 +2260,8 @@ for (const name of WORKFLOWS) {
     );
 
     // The round waits for its slowest stage, not their sum: the reviewer and
-    // every provider's stage are in flight together. Each of the three holds
-    // until all three have been entered, so a round that launched them one
+    // every provider's stage are in flight together. Each of the four holds
+    // until all four have been entered, so a round that launched them one
     // after another could never release the first — the timer is what turns
     // that deadlock into a failed check rather than a hung suite.
     const entered = new Set();
@@ -2266,7 +2270,7 @@ for (const name of WORKFLOWS) {
     let serialized = false;
     const together = async (label, value) => {
       entered.add(label);
-      if (entered.size === 3) releaseAll();
+      if (entered.size === 4) releaseAll();
       let timer;
       await Promise.race([allEntered, new Promise((resolve) => { timer = setTimeout(() => { serialized = true; resolve(); }, 2000); })]);
       clearTimeout(timer);
@@ -2279,13 +2283,13 @@ for (const name of WORKFLOWS) {
       if (label.startsWith("packet#")) return { measured: true, dirty: [], operation: "", detail: "" };
       if (label.startsWith("peer-preflight:")) return available;
       if (label === "review#1") return together(label, { ...OK });
-      if (label === "peer:codex#1" || label === "peer:muse#1") return together(label, passed);
+      if (label === "peer:codex#1" || label === "peer:muse#1" || label === "peer:agy#1") return together(label, passed);
       return null;
     };
     const concurrent = await loadCycle(src, concurrentAgent).runReviewCycle({ ...CYCLE, peer: "on" });
     check(
       "the reviewer and every provider's stage are in flight together, so the round waits for the slowest and not their sum",
-      !serialized && entered.size === 3 && concurrent.verdict === "pass" && entries(concurrent) === "1:codex:passed 1:muse:passed",
+      !serialized && entered.size === 4 && concurrent.verdict === "pass" && entries(concurrent) === "1:codex:passed 1:muse:passed 1:agy:passed",
       `serialized=${serialized} / entered ${[...entered].join(" ")} / ${concurrent.verdict}`,
     );
 
@@ -2439,6 +2443,40 @@ for (const name of WORKFLOWS) {
       torn.result.verdict === "error" && /4711/.test(torn.result.detail || "") && entries(torn.result) === "1:codex:passed 1:muse:failed" &&
         torn.result.peerRounds[1].teardownFailure === true,
       `${torn.result.verdict}/${torn.result.detail} / ${entries(torn.result)}`,
+    );
+
+    // The third provider. Where its binary is missing it is as quiet as Muse:
+    // every drive above ran without it.
+    check(
+      "an absent agy is probed once and leaves no round entry and no launch, beside two providers that answer",
+      both.count("peer-preflight:agy") === 1 && !both.calls.some((c) => c.startsWith("peer:agy#")) &&
+        !both.result.peerRounds.some((e) => e.provider === "agy"),
+      both.calls.filter((c) => c.includes("agy")).join(" "),
+    );
+    // Where it answers, it is one more stage on the same terms: the roster's
+    // steps under its own name, with no launch note and no model.
+    const three = await drive({
+      "peer-preflight:codex": available,
+      "peer-preflight:muse": available,
+      "peer-preflight:agy": available,
+      "peer:codex#1": passed,
+      "peer:muse#1": passed,
+      "peer:agy#1": issues("only agy saw this"),
+      "peer:codex#2": passed,
+      "peer:muse#2": passed,
+      "peer:agy#2": passed,
+    });
+    const agyPrompt = three.prompts["peer:agy#1"] || "";
+    const threeFix = three.prompts["fix#2"] || "";
+    check(
+      "agy answers last in roster order, from the codex stage's prompt under its own name, and its finding alone gates the round and reaches the fixer in a block of its own",
+      three.result.verdict === "pass" && three.result.rounds === 2 &&
+        entries(three.result) === "1:codex:passed 1:muse:passed 1:agy:issues 2:codex:passed 2:muse:passed 2:agy:passed" &&
+        /### Peer \(agy\) findings/.test(threeFix) && (threeFix.match(/### Peer \(/g) || []).length === 1 && /only agy saw this/.test(threeFix) &&
+        /review-cycle-peer run --provider agy --worktree "\$worktree" --artifact-root "\$round_dir" --prompt-file "\$prompt_file"/.test(agyPrompt) &&
+        /round-1\/peer-agy'/.test(agyPrompt) && !/--model|MUSE_CONTRIBUTOR_MODE/.test(agyPrompt) &&
+        agyPrompt.split("agy").join("codex") === (three.prompts["peer:codex#1"] || "").split("agy").join("codex"),
+      `${three.result.verdict}/${three.result.rounds} / ${entries(three.result)}`,
     );
 
     // The peers-off round is unchanged: one entry, no provider, nothing probed.
@@ -2895,21 +2933,22 @@ const PEER_LAUNCH_CHECKS = 20;
         /\nAn `unusable=` line is no such peer this run; record its reason for one final-summary note\.\n/.test(text) &&
         /\nAn `absent=` line is a harness this machine does not carry, and a run says nothing about it\.\n/.test(text) &&
         /\nA batch orchestrator asks once for the whole batch and never again inside entries\.\n/.test(text) &&
-        !/peer\.sh preflight|--provider (?:codex|claude|muse)\b|--self/.test(text),
+        !/peer\.sh preflight|--provider (?:codex|claude|muse|agy)\b|--self/.test(text),
     ) &&
-      [prose, pluginsProse].every((text) => !/\bmuse\b|second peer/i.test(text)),
+      [prose, pluginsProse].every((text) => !/\bmuse\b|\bagy\b|antigravity|second peer/i.test(text)),
     "roster in the peer step",
   );
   // The exact helper call, moved out of both mirrors' prose. Its arguments as
   // a provider receives them are asserted against a stub in the shell suite;
   // this holds the source line and the providers' rows, so the per-provider
-  // budget, the model rule (claude names `opus`, codex and muse name none) and
-  // what each makes of --base cannot change unnoticed.
+  // budget, the model rule (claude names `opus`, the others name none), what
+  // each makes of --base and which is never launched directly cannot change
+  // unnoticed.
   check(
     "the script carries the exact peer-review-run call, each provider's budget, and each side's model rule",
     script.includes('peer-review-run --provider "$PROVIDER" --worktree "$WORKTREE" --prompt-file "$ADIR/peer-review.prompt" --artifact-root "$ADIR/peer-review-run" $BUDGET --model "$MODEL" --effort "$EFFORT"') &&
       script.includes('peer-review-run --provider "$PROVIDER" --worktree "$WORKTREE" --prompt-file "$ADIR/peer-review.prompt" --artifact-root "$ADIR/peer-review-run" $BUDGET --effort "$EFFORT"') &&
-      /\nPROVIDERS='codex\|0\|measure\|--timeout 260\|\|1\|\nclaude\|0\|embed\|--timeout 260\|opus\|1\|[^\n|]+\nmuse\|1\|measure\|--timeout 540 --attempts 1\|\|0\|[^\n|]+'\n/.test(script) &&
+      /\nPROVIDERS='codex\|0\|measure\|--timeout 260\|\|1\|\nclaude\|0\|embed\|--timeout 260\|opus\|1\|[^\n|]+\nmuse\|1\|measure\|--timeout 540 --attempts 1\|\|0\|[^\n|]+\nagy\|1\|measure\|--timeout 540 --attempts 1\|\|never\|[^\n|]+'\n/.test(script) &&
       /\n\twhile IFS='\|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL LAUNCH_NOTE; do\n/.test(script) &&
       /\nEFFORT=medium\n/.test(script) &&
       /\nSCHEMA='powbox\.peer-review-run\/v1'\n/.test(script),

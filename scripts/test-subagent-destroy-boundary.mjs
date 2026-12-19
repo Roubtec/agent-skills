@@ -841,7 +841,7 @@ const peerState = { round: 2, packet: { dispositions: [] } };
 // roster's ids as this suite renders them, and looking a provider up checks the
 // two still agree: a provider added to the roster with no case here would
 // otherwise go unrendered in silence, so it fails every peer render instead.
-const PEER_PROVIDERS_RENDERED = ["codex", "muse"];
+const PEER_PROVIDERS_RENDERED = ["codex", "muse", "agy"];
 function peerProvider(f, id) {
   const roster = (f.CYCLE_PEER_PROVIDERS || []).map((provider) => provider.id);
   if (roster.join() !== PEER_PROVIDERS_RENDERED.join()) {
@@ -910,16 +910,21 @@ const cycleCases = {
     ["cyclePeerPrompt (codex, batch/overridden)", (f) => f.cyclePeerPrompt(cycleOverridden, peerState, peerProvider(f, "codex")), NO_BUILD],
     ["cyclePeerPrompt (muse, standalone)", (f) => f.cyclePeerPrompt(cycleStandalone, peerState, peerProvider(f, "muse")), NO_BUILD],
     ["cyclePeerPrompt (muse, batch/overridden)", (f) => f.cyclePeerPrompt(cycleOverridden, peerState, peerProvider(f, "muse")), NO_BUILD],
+    ["cyclePeerPrompt (agy, standalone)", (f) => f.cyclePeerPrompt(cycleStandalone, peerState, peerProvider(f, "agy")), NO_BUILD],
+    ["cyclePeerPrompt (agy, batch/overridden)", (f) => f.cyclePeerPrompt(cycleOverridden, peerState, peerProvider(f, "agy")), NO_BUILD],
   ],
   cyclePeerPreflightPrompt: [
     ["cyclePeerPreflightPrompt (codex)", (f) => f.cyclePeerPreflightPrompt(peerProvider(f, "codex")), NO_BUILD],
     ["cyclePeerPreflightPrompt (muse)", (f) => f.cyclePeerPreflightPrompt(peerProvider(f, "muse")), NO_BUILD],
+    ["cyclePeerPreflightPrompt (agy)", (f) => f.cyclePeerPreflightPrompt(peerProvider(f, "agy")), NO_BUILD],
   ],
   cyclePeerRecordPrompt: [
     ["cyclePeerRecordPrompt (codex, standalone)", (f) => f.cyclePeerRecordPrompt(cycleStandalone, peerState, peerProvider(f, "codex")), NO_BUILD],
     ["cyclePeerRecordPrompt (codex, batch/overridden)", (f) => f.cyclePeerRecordPrompt(cycleOverridden, peerState, peerProvider(f, "codex")), NO_BUILD],
     ["cyclePeerRecordPrompt (muse, standalone)", (f) => f.cyclePeerRecordPrompt(cycleStandalone, peerState, peerProvider(f, "muse")), NO_BUILD],
     ["cyclePeerRecordPrompt (muse, batch/overridden)", (f) => f.cyclePeerRecordPrompt(cycleOverridden, peerState, peerProvider(f, "muse")), NO_BUILD],
+    ["cyclePeerRecordPrompt (agy, standalone)", (f) => f.cyclePeerRecordPrompt(cycleStandalone, peerState, peerProvider(f, "agy")), NO_BUILD],
+    ["cyclePeerRecordPrompt (agy, batch/overridden)", (f) => f.cyclePeerRecordPrompt(cycleOverridden, peerState, peerProvider(f, "agy")), NO_BUILD],
   ],
   cycleGroundingPrompt: [
     ["cycleGroundingPrompt (standalone)", (f) => f.cycleGroundingPrompt(cycleStandalone, [{ id: "p1", text: "y", severity: "minor" }]), NO_BUILD],
