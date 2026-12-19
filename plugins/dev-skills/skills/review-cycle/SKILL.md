@@ -26,7 +26,7 @@ A Fixer's or Reviewer's prompt opens with the boundary line below, then tells it
   Its prompt carries the work item(s) and any proposed dispositions verbatim, the effective review base and which range it is, the branch, the round's validation tier, the artifact type below, where any output of its build goes — a path under the cycle's artifact directory or inside the reviewed worktree, never a fixed shared scratchpad name and never left to the reviewer to pick — and whatever the round has to adjudicate: declines, retired questions with the fixer's claim, deviations standing or claimed closed, and any evidenced-unrelated test failure with its evidence.
   Never the fixer's reasoning or report.
 - **Peers** (best-effort, cross-harness) — one read-only review per peer the roster lists, which is every other harness this machine has ready and never the one running the cycle, each launched at the same moment as the Reviewer, from the committed checkout, through the `peer.sh` launch the peer step below prescribes.
-  Its prompt is `peer-brief.md` copied in whole — by `peer.sh`, never retyped — followed by the facts file you write, holding the same evidence the Reviewer gets: items and dispositions verbatim, worktree, base, branch, artifact type, and, verbatim, any GitHub thread text or diff it would otherwise need the network for.
+  Each one's prompt is `peer-brief.md` copied in whole — by `peer.sh`, never retyped — followed by the facts file you write, holding the same evidence the Reviewer gets: items and dispositions verbatim, worktree, base, branch, artifact type, and, verbatim, any GitHub thread text or diff it would otherwise need the network for.
   Every peer of a round gets that brief and that one facts file, and owes the same one thing in the same output shape, so each report is read, gated, and relayed on the same terms.
   No reasoning, no fixer report, and no Reviewer execution steps: a peer left to infer its job from the Reviewer's tries to do the Reviewer's, and the Reviewer alone owns execution, which is what makes the concurrent launch safe.
   The brief tells it the implementer validated its commits; say beside the evidence what the packet in front of you says ran, or that the claim is carried.
@@ -95,7 +95,7 @@ Each round is: a fixer pass (whenever there is work to implement or findings to 
 
 Every reviewer and peer finding is dispatched to a fixer that explicitly disposes each item: **fixed**, **declined** (with a reason — a decline is verified by the next fresh Reviewer, never final on the fixer's say-so), or **escalated** to an open question (**Escalation: open questions** below).
 The cycle ends only when the Reviewer passes **and** the fixer's last pass disposed nothing new: after a passing round, hand the passing fresh Reviewer report — its pass-notes and stray remarks included — to one final fixer pass so those remarks get considered by an agent with full context rather than dropped by the orchestrator; if that pass disposes nothing new, the cycle is done, and anything it fixes or disputes goes through another reviewer round first.
-The peer's advisory notes are excluded: they remain human-summary-only under **Compact pass-note consumption** and never enter a fixer or final-confirmation prompt.
+The peers' advisory notes are excluded: they remain human-summary-only under **Compact pass-note consumption** and never enter a fixer or final-confirmation prompt.
 **`light` mode**, at the invoker's explicit choice for small mechanical changes, skips that final no-op fixer pass and ends the cycle at the passing round, recording any undisposed remarks as such — it skips that pass, never the delivery-tier gate, so under `light` the last fixer pass is the one that owes it.
 **The convergence judgement** is the orchestrator's at every round decision: nits are acted on, and a further round is requested only while it brings real value.
 When a round's findings are all immaterial — wording, grammar, typos, comment phrasing, formatting; nothing touching behavior, logic, or the meaning of an acceptance criterion — the last ones are fixed where applicable and the cycle concludes, because a fix of that kind does not buy another reviewer-plus-peer round.
@@ -133,6 +133,7 @@ The launch note is what a launch of that provider has to be told beside the comm
 An `unusable=` line is no such peer this run; record its reason for one final-summary note.
 An `absent=` line is a harness this machine does not carry, and a run says nothing about it.
 `outcome=none` is a run with no peer to launch.
+A roster call that fails, outlasts its tool wait, or prints no `outcome=` line is a run with no peer too, said once with what it did print.
 Where the answer says `self=unknown` and lists the harness you are, leave your own line out of the run: a harness is never its own peer.
 A batch orchestrator asks once for the whole batch and never again inside entries.
 

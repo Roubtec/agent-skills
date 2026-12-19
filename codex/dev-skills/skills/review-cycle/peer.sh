@@ -290,8 +290,9 @@ emit() { # <outcome> <reason>
 }
 
 # The providers, one row each, in the order `roster` lists them. Adding a
-# harness is one row here, its probe in `preflight_probe` and its direct launch
-# in `launch_manual`. The fields, `|` between them:
+# harness is one row here, its probe in `preflight_probe`, its direct launch in
+# `launch_manual` and, in `classify_dead`, where that launch leaves its review.
+# The fields, `|` between them:
 #   id      the --provider value, and the name its process is known by
 #   quiet   1 for a harness most machines do not carry: its missing binary is
 #           `absent`, which a run says nothing about, and not `unavailable`
@@ -325,6 +326,14 @@ provider_ids() { # the ids on one line, a space between them
 $PROVIDERS
 ROWS
 	printf '%s\n' "${ids# }"
+}
+
+is_provider() { # <name>
+	local id
+	for id in $(provider_ids); do
+		[ "$id" != "$1" ] || return 0
+	done
+	return 1
 }
 
 provider_setup() { # reads the row of $PROVIDER
@@ -414,7 +423,7 @@ cmd_preflight() {
 # its command name. `ps` has no executable to offer, so without /proc the
 # command name, which may be a path there, is all that is read.
 ancestor_harness() { # <pid>: prints the provider id, or fails where no ancestor is one
-	local pid="$1" stat rest comm exe parent name id hops=0
+	local pid="$1" stat rest comm exe parent name hops=0
 	while [ "$hops" -lt 64 ]; do
 		hops=$((hops + 1))
 		case "$pid" in '' | 0 | *[!0-9]*) return 1 ;; esac
@@ -426,18 +435,19 @@ ancestor_harness() { # <pid>: prints the provider id, or fails where no ancestor
 			IFS=' ' read -r _ parent _ <<<"$rest"
 			comm="$(cat "$PEER_PROC_ROOT/$pid/comm" 2>/dev/null)"
 			exe="$(readlink "$PEER_PROC_ROOT/$pid/exe" 2>/dev/null)"
+			# What the link reads once the file was replaced under a running
+			# harness, as an upgrade in place does.
+			exe="${exe% (deleted)}"
 		else
 			stat="$(ps -o ppid= -o comm= -p "$pid" 2>/dev/null)" || return 1
 			IFS=' ' read -r parent comm <<<"$stat"
 			comm="${comm##*/}"
 		fi
 		for name in "$comm" "${exe##*/}"; do
-			for id in $(provider_ids); do
-				[ "$name" != "$id" ] || {
-					printf '%s\n' "$id"
-					return 0
-				}
-			done
+			if is_provider "$name"; then
+				printf '%s\n' "$name"
+				return 0
+			fi
 		done
 		pid="$parent"
 	done
@@ -449,8 +459,8 @@ cmd_roster() {
 	if [ -z "$self" ]; then
 		source=ancestry
 		self="$(ancestor_harness "$$")" || self=unknown source=none
-	elif [ "$self" != unknown ]; then
-		case " $(provider_ids) " in *" $self "*) ;; *) usage "unknown harness for --self: $self (known: $(provider_ids), or unknown)" ;; esac
+	elif [ "$self" != unknown ] && ! is_provider "$self"; then
+		usage "unknown harness for --self: $self (known: $(provider_ids), or unknown)"
 	fi
 	for id in $(provider_ids); do
 		[ "$id" != "$self" ] || continue

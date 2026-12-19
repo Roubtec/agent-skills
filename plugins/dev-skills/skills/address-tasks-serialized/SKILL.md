@@ -193,7 +193,7 @@ For each task file in the input set:
    - If the report says the branch is **empty / has no implementation / shows an empty diff**, do not trust it at face value — that is the signature of a race (reviewer started before the implementer committed) or a wrong-branch checkout, not a real gap.
      Verify with `git diff --name-only <base>...HEAD`; if the work is actually present, spawn a fresh reviewer and use that verdict instead.
    - If the own reviewer **passes** and no peer has unaddressed grounded findings under the protocol below: proceed to step 8.
-   - If either feedback source has issues: enter the feedback loop (see below).
+   - If any feedback source has issues: enter the feedback loop (see below).
 8. **Run the pre-PR collision guard below.**
    If this branch collides, do not open its PR; deconflict the flagged new claimant and send the changed branch through fresh review again.
    A held branch is not delivered and does not become the base of the next task.
@@ -245,7 +245,7 @@ Deltas for this serialized skill:
 
 This loop is `review-cycle`'s: every rule that skill states under *The loop and its gates* binds it whole — the packet hard-check above, the no-latched-flags rule for whatever this loop carries into its final summary, the round cap, and every later addition — and the steps below are only this skill's deltas.
 
-When either reviewer reports material issues:
+When the own reviewer or any peer reports material issues:
 
 > **Fix-ups always use a fresh `Agent` spawn — never a "continued" prior implementer.**
 

@@ -428,6 +428,7 @@ usage_case "claude with a base beside a complete prompt, which has nowhere to em
 usage_case "a roster for a harness the script does not know" roster --self gemini
 has "2: ...told the ones it does" "$OUT" "(known: codex claude muse, or unknown)"
 usage_case "a roster whose self has no value" roster --self
+usage_case "a roster whose self is two harnesses in one word" roster --self "codex claude"
 usage_case "an evidence base beside a complete prompt" run --provider codex --worktree "$REPO" --artifact-dir "$A" --prompt-file "$FACTS" --evidence-base "$BASE_OID"
 usage_case "a deadline that is not a number" run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --deadline soon
 usage_case "a flag with no value" run --provider
@@ -1589,6 +1590,8 @@ OUT="$(ancestry 'node $$ 900 bash /usr/bin/bash; node 900 7 bash /usr/bin/bash; 
 is "10: an ancestor whose command name is a harness is the one running the cycle" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse "
 OUT="$(ancestry 'node $$ 3 bash /usr/bin/bash; node 3 1 sh /usr/bin/dash; node 1 0 exe /usr/local/bin/muse; main roster')"
 is "10: ...as is one known only by the name of its executable" "$(val self)|$(val self_source)|$(kinds)" "muse|ancestry|peer:codex peer:claude "
+OUT="$(ancestry 'node $$ 3 bash /usr/bin/bash; node 3 1 sh /usr/bin/dash; node 1 0 exe "/usr/local/bin/muse (deleted)"; main roster')"
+is "10: ...a file replaced since it started included" "$(val self)|$(kinds)" "muse|peer:codex peer:claude "
 OUT="$(ancestry 'node $$ 1 bash /usr/bin/bash; node 1 0 codex /usr/local/lib/codex/codex-linux-sandbox; main roster')"
 is "10: ...at PID 1 of a sandbox too" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
 # The process between the script and its harness is the one whose command name

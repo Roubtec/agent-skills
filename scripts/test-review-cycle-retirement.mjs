@@ -2832,7 +2832,7 @@ const PEER_LAUNCH_CHECKS = 20;
     [prose, pluginsProse].every(
       (text) =>
         /hand the passing fresh Reviewer report/.test(text) &&
-        /The peer's advisory notes are excluded: they remain human-summary-only/.test(text) &&
+        /The peers' advisory notes are excluded: they remain human-summary-only/.test(text) &&
         /never enter a fixer or final-confirmation prompt/.test(text),
     ),
     "confirmation/pass-note boundary",
