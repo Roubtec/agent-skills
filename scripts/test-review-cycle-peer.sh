@@ -1705,10 +1705,10 @@ agy_usage "0@2027-01-04T00:00:00Z"
 agy_probe_case "a signed-in agy whose one bucket is empty is unavailable: the allowance is spent, until the time named" "outcome=unavailable" "agy allowance spent, resets 2027-01-04T00:00:00Z"
 OUT="$(peer roster --self claude)"
 is "11: ...and unusable on the roster, with that reason" "$(first)|$(line_of agy)" "outcome=peers|unusable=agy${TAB}agy allowance spent, resets 2027-01-04T00:00:00Z"
-agy_usage "0.0@2027-01-04T00:00:00Z 1@2027-01-02T00:00:00Z"
-agy_probe_case "one empty bucket empties its group, whatever the others hold" "outcome=unavailable" "agy allowance spent, resets 2027-01-04T00:00:00Z"
-agy_usage "0@2027-01-02T00:00:00Z 0@2027-01-09T00:00:00Z" "0@2027-01-05T00:00:00Z 0.4@2027-01-03T00:00:00Z"
-agy_probe_case "with every group empty the time is that of the first group to have nothing empty left" "outcome=unavailable" "agy allowance spent, resets 2027-01-05T00:00:00Z"
+agy_usage "0@2027-01-05T00:00:00Z 0.0@2027-01-09T00:00:00Z" "0@2027-01-03T00:00:00Z 0@2027-01-04T00:00:00Z"
+agy_probe_case "with every bucket of every group empty, the time is the first reset among them" "outcome=unavailable" "agy allowance spent, resets 2027-01-03T00:00:00Z"
+agy_usage "0@2027-01-04T00:00:00Z 0.4@2027-01-02T00:00:00Z"
+agy_probe_case "a group with one bucket empty and another not is not known to be spent: available" "outcome=available" ""
 agy_usage "0@2027-01-04T00:00:00Z" "0.25@2027-01-05T00:00:00Z"
 agy_probe_case "a group with something left in every bucket is a peer to launch: partly spent is available" "outcome=available" ""
 agy_usage "0.01@2027-01-04T00:00:00Z"
@@ -1719,6 +1719,10 @@ echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"M
 agy_probe_case "nor does a group with no buckets to read" "outcome=available" ""
 echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":"0","reset_time":"2027-01-04T00:00:00Z"}]}]}}}' >"$STEER/agy.usage"
 agy_probe_case "nor a fraction that is no number" "outcome=available" ""
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":0,"reset_time":"2027-01-04T00:00:00Z"},{"remaining_fraction":0}]}]}}}' >"$STEER/agy.usage"
+agy_probe_case "nor an empty bucket that names no reset time" "outcome=available" ""
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":0,"reset_time":1798934400}]}]}}}' >"$STEER/agy.usage"
+agy_probe_case "nor one whose reset time is no string" "outcome=available" ""
 echo '{"status":"SUCCESS","response":"0 of your allowance is left"}' >"$STEER/agy.usage"
 agy_probe_case "nor a report of another shape" "outcome=available" ""
 echo 'usage: 0% left, resets tomorrow' >"$STEER/agy.usage"
@@ -1731,7 +1735,7 @@ OUT="$(nojq preflight --provider agy 2>&1)"
 is "11: without jq the report cannot be read, so a spent agy stays available, and nothing is said on stderr" "$?|$OUT" "0|outcome=available
 reason=
 provider=agy"
-is "11: (each of those probes asked for the report)" "$(wc -l <"$STEER/agy.asked" | tr -d ' ')" 13
+is "11: (each of those probes asked for the report)" "$(wc -l <"$STEER/agy.asked" | tr -d ' ')" 15
 [ ! -e "$STEER/agy.launched" ] && [ ! -e "$STEER/helper.calls" ]
 ok "11: no probe launched a review" $?
 

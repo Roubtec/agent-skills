@@ -51,9 +51,9 @@
 #            login. It is `unavailable` where `peer-review-run` is not on PATH,
 #            which is its only launch, and where its allowance is spent, which
 #            its sign-in probe does not show and the free `agy usage --json`
-#            does: every group of that report holds a bucket with nothing
-#            left, and the reason names when the first group has it back. A
-#            report that cannot be read that way leaves agy `available`.
+#            does: no bucket of that report has anything left, and the reason
+#            names the first of them to reset. A report that cannot be read
+#            that way leaves agy `available`.
 #            It launches no review, and `roster` asks it of every peer.
 #
 # run        Review the committed state of --worktree, read-only. --effort
@@ -380,19 +380,21 @@ probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 	PROBE_OUT="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
 }
 
-# Prints when a spent agy allowance is back, and fails unless the usage report
-# was read and every group in it holds a bucket with nothing left: which group
-# the CLI's default model draws on is not known here, so one group with
-# something left is a peer to launch. A group is back once its last empty
-# bucket resets, and the allowance with the first such group.
+# Prints the first reset time in agy's usage report, and fails unless that
+# report was read and no bucket of any group in it has anything left. Which
+# bucket a launch draws on is not known here, nor whether the buckets of one
+# group are limits that all hold or alternatives (one group with one bucket is
+# all that has been seen), so anything left anywhere is a peer to launch, and
+# the first reset is when that may be so again.
 agy_spent_until() {
 	local report
 	report="$(agy usage --json 2>/dev/null </dev/null)" || return 1
 	printf '%s\n' "$report" | jq -er '
 		.command.data.groups
-		| select(type == "array" and length > 0)
-		| map([.buckets[] | select(.remaining_fraction == 0) | .reset_time | tostring] | max)
-		| select(all(. != null))
+		| select(type == "array" and length > 0 and all(.buckets | type == "array" and length > 0))
+		| [.[].buckets[]]
+		| select(all(.remaining_fraction == 0 and (.reset_time | type == "string")))
+		| map(.reset_time)
 		| min' 2>/dev/null
 }
 
