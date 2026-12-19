@@ -1717,6 +1717,8 @@ agy_usage
 agy_probe_case "a report with no groups says nothing" "outcome=available" ""
 echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models"}]}}}' >"$STEER/agy.usage"
 agy_probe_case "nor does a group with no buckets to read" "outcome=available" ""
+agy_usage "0@2027-01-04T00:00:00Z" ""
+agy_probe_case "or with an empty list of them, beside a group that is spent" "outcome=available" ""
 echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":"0","reset_time":"2027-01-04T00:00:00Z"}]}]}}}' >"$STEER/agy.usage"
 agy_probe_case "nor a fraction that is no number" "outcome=available" ""
 echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":0,"reset_time":"2027-01-04T00:00:00Z"},{"remaining_fraction":0}]}]}}}' >"$STEER/agy.usage"
@@ -1735,7 +1737,7 @@ OUT="$(nojq preflight --provider agy 2>&1)"
 is "11: without jq the report cannot be read, so a spent agy stays available, and nothing is said on stderr" "$?|$OUT" "0|outcome=available
 reason=
 provider=agy"
-is "11: (each of those probes asked for the report)" "$(wc -l <"$STEER/agy.asked" | tr -d ' ')" 15
+is "11: (each of those probes asked for the report)" "$(wc -l <"$STEER/agy.asked" | tr -d ' ')" 16
 [ ! -e "$STEER/agy.launched" ] && [ ! -e "$STEER/helper.calls" ]
 ok "11: no probe launched a review" $?
 
