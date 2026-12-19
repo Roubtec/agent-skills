@@ -327,7 +327,7 @@ It edits nothing and reports Pass or numbered Issues.
 
 Give every peer those same inputs verbatim, not the fixer's reasoning or the Reviewer's execution steps.
 Read the `review-cycle` skill's *The peer step* before the batch's first peer launch: every rule it states binds this batch whole, later additions included.
-Launch from each entry's worktree; the batch is one run, so a peer that section's first-launch rule ends is out for all later entries and rounds.
+Launch from each entry's worktree; the batch is one run, so a peer ended by that section's first-launch rule is out for all later entries and rounds.
 Share that section's one session-local adaptive throttle across every entry and round in this batch, queue launches it holds, and surface every step-down in the batch summary.
 Always wait for the Reviewer, and for every peer that was launched, before deciding this entry's outcome; carry a disabled or unavailable outcome forward explicitly.
 Decide each entry's round by the `review-cycle` gate, relaying findings verbatim per that skill.
