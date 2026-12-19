@@ -321,9 +321,9 @@ emit() { # <outcome> <reason>
 #           it: a helper that knows muse and returned no usable review has
 #           spent the one long attempt the wait allows), or `never` for a
 #           provider this script does not launch itself, which is
-#           `unavailable` wherever a `1` would be launched directly (agy: what
-#           configures its review is the settings file `peer-review-run`
-#           writes, and no second copy of that is kept here)
+#           `unavailable` wherever a `0` or a `1` would be launched directly
+#           (agy: what configures its review is the settings file
+#           `peer-review-run` writes, and no second copy of that is kept here)
 #   note    what a launch of this provider has to be told beside the command,
 #           served by `roster`; the last field, so it may hold anything but a
 #           line break
@@ -822,8 +822,9 @@ run_helper() { # returns 0 when it emitted a result, 1 when what follows the hel
 		# usage error follows it with a synopsis that names every flag.
 		reason="$(grep -m 1 '^peer-review-run:' "$err" 2>/dev/null)" || reason="$(awk 'NF { l = $0 } END { print l }' "$err" 2>/dev/null)"
 		# A helper that predates this provider, or a flag of its launch, answers
-		# with a usage error and no result: it started no review, so the direct
-		# launch takes over. Any other error is this call's own failure.
+		# with a usage error and no result: it started no review, so what
+		# follows the helper takes over. Any other error is this call's own
+		# failure.
 		if [ "$MANUAL" != 1 ] && [ "$rc" = 64 ] && printf '%s\n' "$reason" | grep -Eq -- '--provider|--attempts'; then
 			R_FALLBACK="peer-review-run predates this launch: $reason"
 			return 1
