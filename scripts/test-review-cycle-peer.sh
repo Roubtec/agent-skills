@@ -2,9 +2,9 @@
 # Hermetic test for the review-cycle peer helper
 # (plugins/dev-skills/skills/review-cycle/peer.sh).
 #
-# No provider is contacted: `peer-review-run`, `codex`, `claude` and `muse` are
-# stubs on a private PATH that log how they were called and answer as files
-# under $STEER tell them to. The direct launch runs those stubs as real
+# No provider is contacted: `peer-review-run`, `codex`, `claude`, `muse` and
+# `agy` are stubs on a private PATH that log how they were called and answer as
+# files under $STEER tell them to. The direct launch runs those stubs as real
 # detached processes, so the identity handoff, the deadline and the teardown
 # are exercised for real; the one thing a real process cannot do — survive
 # KILL — is driven by sourcing the helper beside a fake `kill` and a fake
@@ -65,7 +65,7 @@ is() { # <label> <actual> <expected>
 val() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p" | head -n 1; }
 first() { printf '%s\n' "$OUT" | head -n 1; }
 
-for tool in peer-review-run codex claude muse; do
+for tool in peer-review-run codex claude muse agy; do
 	if PATH=/usr/bin:/bin command -v "$tool" >/dev/null 2>&1; then
 		printf 'review-cycle peer helper test: a real %s sits in /usr/bin or /bin, so the private PATH cannot hide it.\n' "$tool" >&2
 		exit 1
@@ -95,9 +95,11 @@ cp "$prompt" "$STEER/helper.prompt"
 mode="$(cat "$STEER/helper.mode" 2>/dev/null || echo passed)"
 echo '{"event":"progress","line":"working"}' >&2
 case "$mode" in
-usage-provider | usage-attempts | usage-other)
+usage-provider | usage-agy | usage-attempts | usage-other)
 	if [ "$mode" = usage-provider ]; then
 		echo "peer-review-run: unsupported --provider 'muse' (claude|codex)" >&2
+	elif [ "$mode" = usage-agy ]; then
+		echo "peer-review-run: unsupported --provider 'agy' (claude|codex|muse)" >&2
 	elif [ "$mode" = usage-attempts ]; then
 		echo "peer-review-run: unknown flag '--attempts'" >&2
 	else
@@ -315,8 +317,31 @@ refused-hang)
 hang) exec sleep 300 ;;
 esac
 STUB
-chmod +x "$ALL/peer-review-run" "$NOHELPER/codex" "$NOHELPER/claude" "$NOHELPER/muse"
-for tool in codex claude muse; do ln -s "$NOHELPER/$tool" "$ALL/$tool"; done
+
+# The two probes, which cost nothing, and no review: anything else it is asked
+# is a launch this script must never make, and is logged as one.
+cat >"$NOHELPER/agy" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+"login --status")
+	state="$(cat "$STEER/agy.login" 2>/dev/null || echo ok)"
+	[ "$state" = ok ] && { echo "Signed in as reviewer@example.invalid (Google OAuth)."; exit 0; }
+	echo "$state" >&2
+	exit 1
+	;;
+"usage --json")
+	echo usage >>"$STEER/agy.asked"
+	cat "$STEER/agy.usage" 2>/dev/null || echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"name":"Weekly","window":"weekly","remaining_fraction":0.62,"reset_time":"2027-01-04T00:00:00Z"}]}]}}}'
+	exit "$(cat "$STEER/agy.usage.rc" 2>/dev/null || echo 0)"
+	;;
+*)
+	printf '%s\n' "$*" >>"$STEER/agy.launched"
+	exit 99
+	;;
+esac
+STUB
+chmod +x "$ALL/peer-review-run" "$NOHELPER/codex" "$NOHELPER/claude" "$NOHELPER/muse" "$NOHELPER/agy"
+for tool in codex claude muse agy; do ln -s "$NOHELPER/$tool" "$ALL/$tool"; done
 
 BIN="$ALL"
 peer() { PATH="$BIN:/usr/bin:/bin" bash "$HELPER" "$@"; }
@@ -426,7 +451,7 @@ usage_case "claude without a base" run --provider claude --worktree "$REPO" --ar
 has "2: ...told which flag names it" "$OUT" "--provider claude needs --base <ref>"
 usage_case "claude with a base beside a complete prompt, which has nowhere to embed the diff" run --provider claude --worktree "$REPO" --artifact-dir "$A" --prompt-file "$FACTS" --base "$BASE_OID"
 usage_case "a roster for a harness the script does not know" roster --self gemini
-has "2: ...told the ones it does" "$OUT" "(known: codex claude muse, or unknown)"
+has "2: ...told the ones it does" "$OUT" "(known: codex claude muse agy, or unknown)"
 usage_case "a roster whose self has no value" roster --self
 usage_case "a roster whose self is two harnesses in one word" roster --self "codex claude"
 usage_case "an evidence base beside a complete prompt" run --provider codex --worktree "$REPO" --artifact-dir "$A" --prompt-file "$FACTS" --evidence-base "$BASE_OID"
@@ -1080,7 +1105,7 @@ mkdir "$NOJQ"
 for tool in bash sh env sed awk tr cut cat mkdir dirname date sleep nohup mv head tail grep git chmod readlink; do
 	ln -s "$(PATH=/usr/bin:/bin command -v "$tool")" "$NOJQ/$tool"
 done
-for tool in peer-review-run codex claude muse; do ln -s "$ALL/$tool" "$NOJQ/$tool"; done
+for tool in peer-review-run codex claude muse agy; do ln -s "$ALL/$tool" "$NOJQ/$tool"; done
 nojq() { PATH="$NOJQ" "$NOJQ/bash" "$HELPER" "$@"; }
 fresh
 OUT="$(nojq run --provider codex --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
@@ -1089,7 +1114,7 @@ OUT="$(nojq collect --artifact-dir "$A")"
 is "6: ...and collected without jq" "$?|$(first)" "0|outcome=passed"
 [ ! -e "$STEER/helper.calls" ]
 ok "6: ...with the helper never run" $?
-for provider in claude muse; do
+for provider in claude muse agy; do
 	fresh
 	OUT="$(nojq run --provider "$provider" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --evidence-base "$BASE_OID" 2>&1)"
 	is "6: without jq a helper's $provider result cannot be read: the script's own failure" "$?|$OUT" "1|peer: jq is required to read the $provider result"
@@ -1537,21 +1562,22 @@ BIN="$ALL"
 fresh
 OUT="$(peer roster --self claude)"
 is "10: a roster answers in the script's shape, the harness named by --self first" "$?|$(printf '%s\n' "$OUT" | head -n 3 | tr '\n' '|')" "0|outcome=peers|self=claude|self_source=flag|"
-is "10: ...and lists every other provider, in the script's order, the harness itself left out" "$(kinds)" "peer:codex peer:muse "
+is "10: ...and lists every other provider, in the script's order, the harness itself left out" "$(kinds)" "peer:codex peer:muse peer:agy "
 is "10: a provider to launch says what its preflight answered and, with nothing to tell its launch, a dash" "$(line_of codex)" "peer=codex${TAB}available${TAB}-"
 has "10: ...or what a launch of it has to be told" "$(line_of muse)" "peer=muse${TAB}available${TAB}Set no \`MUSE_CONTRIBUTOR_MODE\` for the call"
 has "10: ...all of it on that one line" "$(line_of muse)" "an instruction and not a sandbox"
 is "10: every line is a key and a value" "$(printf '%s\n' "$OUT" | grep -c -v '^[a-z_]*=.')" 0
 OUT="$(peer roster --self codex)"
-is "10: a cycle codex runs asks claude and muse" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
+is "10: a cycle codex runs asks claude, muse and agy" "$(val self)|$(kinds)" "codex|peer:claude peer:muse peer:agy "
 has "10: ...and is told what a claude launch has to know" "$(line_of claude)" "peer=claude${TAB}available${TAB}Managed hooks and organization settings policy can still apply"
 OUT="$(peer roster --self muse)"
-is "10: a cycle muse runs asks codex and claude, and never itself" "$(val self)|$(kinds)" "muse|peer:codex peer:claude "
+is "10: a cycle muse runs asks codex, claude and agy, and never itself" "$(val self)|$(kinds)" "muse|peer:codex peer:claude peer:agy "
 OUT="$(peer roster --self unknown)"
-is "10: a harness that names itself unknown leaves nobody out" "$(val self)|$(val self_source)|$(kinds)" "unknown|flag|peer:codex peer:claude peer:muse "
+is "10: a harness that names itself unknown leaves nobody out" "$(val self)|$(val self_source)|$(kinds)" "unknown|flag|peer:codex peer:claude peer:muse peer:agy "
 
 printf 'Not\tlogged in\n' >"$STEER/codex.login"
 echo "not logged in to muse" >"$STEER/muse.usage"
+echo "Not signed in. Run agy login." >"$STEER/agy.login"
 OUT="$(CODEX_API_KEY='' peer roster --self claude)"
 is "10: a provider whose probe fails is unusable, with the probe's reason on its line" "$?|$(first)|$(line_of codex)" "0|outcome=none|unusable=codex${TAB}Not logged in"
 is "10: ...a quiet one too, once its binary is there" "$(line_of muse)" "unusable=muse${TAB}not logged in to muse"
@@ -1561,9 +1587,9 @@ BIN="$BARE"
 OUT="$(peer roster --self claude)"
 is "10: a missing codex is unusable, and a missing muse only absent" "$?|$(first)|$(line_of codex)|$(line_of muse)" "0|outcome=none|unusable=codex${TAB}missing binary|absent=muse"
 OUT="$(peer roster --self codex)"
-is "10: ...as a missing claude is unusable" "$(kinds)" "unusable:claude absent:muse "
+is "10: ...as a missing claude is unusable" "$(kinds)" "unusable:claude absent:muse absent:agy "
 BIN="$ALL"
-[ ! -e "$STEER/helper.calls" ] && [ ! -e "$STEER/codex.count" ] && [ ! -e "$STEER/claude.count" ] && [ ! -e "$STEER/muse.count" ]
+[ ! -e "$STEER/helper.calls" ] && [ ! -e "$STEER/codex.count" ] && [ ! -e "$STEER/claude.count" ] && [ ! -e "$STEER/muse.count" ] && [ ! -e "$STEER/agy.launched" ]
 ok "10: no roster launched a review" $?
 
 # Without --self the harness is read from the script's own ancestry: a fake
@@ -1587,28 +1613,28 @@ ancestry() { # <commands...>
 }
 fresh
 OUT="$(ancestry 'node $$ 900 bash /usr/bin/bash; node 900 7 bash /usr/bin/bash; node 7 1 claude /home/t/.local/share/claude/versions/2.1.352; node 1 0 docker-init; main roster')"
-is "10: an ancestor whose command name is a harness is the one running the cycle" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse "
+is "10: an ancestor whose command name is a harness is the one running the cycle" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse peer:agy "
 OUT="$(ancestry 'node $$ 3 bash /usr/bin/bash; node 3 1 sh /usr/bin/dash; node 1 0 exe /usr/local/bin/muse; main roster')"
-is "10: ...as is one known only by the name of its executable" "$(val self)|$(val self_source)|$(kinds)" "muse|ancestry|peer:codex peer:claude "
+is "10: ...as is one known only by the name of its executable" "$(val self)|$(val self_source)|$(kinds)" "muse|ancestry|peer:codex peer:claude peer:agy "
 OUT="$(ancestry 'node $$ 3 bash /usr/bin/bash; node 3 1 sh /usr/bin/dash; node 1 0 exe "/usr/local/bin/muse (deleted)"; main roster')"
-is "10: ...a file replaced since it started included" "$(val self)|$(kinds)" "muse|peer:codex peer:claude "
+is "10: ...a file replaced since it started included" "$(val self)|$(kinds)" "muse|peer:codex peer:claude peer:agy "
 OUT="$(ancestry 'node $$ 1 bash /usr/bin/bash; node 1 0 codex /usr/local/lib/codex/codex-linux-sandbox; main roster')"
-is "10: ...at PID 1 of a sandbox too" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
+is "10: ...at PID 1 of a sandbox too" "$(val self)|$(kinds)" "codex|peer:claude peer:muse peer:agy "
 # The process between the script and its harness is the one whose command name
 # has to be read past: taken at its first parenthesis, its parent would be 7.
 OUT="$(ancestry 'node $$ 901 bash; node 901 900 "bash) S 7 (claude" /usr/bin/bash; node 900 7 codex; node 7 1 claude; node 1 0 docker-init; main roster')"
-is "10: the nearest harness decides, past a command name that holds a parenthesis: a codex started from a claude session is codex" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
+is "10: the nearest harness decides, past a command name that holds a parenthesis: a codex started from a claude session is codex" "$(val self)|$(kinds)" "codex|peer:claude peer:muse peer:agy "
 OUT="$(ancestry 'node $$ 900 bash /usr/bin/bash; node 900 1 claude-wrapper /opt/tools/mycodex; node 1 0 init /usr/sbin/muse-init; main roster')"
-is "10: no ancestor that is a harness leaves nobody out" "$?|$(val self)|$(val self_source)|$(kinds)" "0|unknown|none|peer:codex peer:claude peer:muse "
+is "10: no ancestor that is a harness leaves nobody out" "$?|$(val self)|$(val self_source)|$(kinds)" "0|unknown|none|peer:codex peer:claude peer:muse peer:agy "
 OUT="$(ancestry 'node $$ 900 bash; main roster')"
 is "10: nor does an ancestry that cannot be read to its end, which is no error" "$?|$(first)|$(val self)|$(val self_source)" "0|outcome=peers|unknown|none"
 OUT="$(ancestry 'node $$ 900 bash; node 900 $$ sh; main roster')"
 is "10: ...nor one that never ends" "$?|$(val self)" "0|unknown"
 OUT="$(ancestry 'node $$ 900 bash; node 900 1 claude; main roster --self muse')"
-is "10: --self is believed over the ancestry" "$(val self)|$(val self_source)|$(kinds)" "muse|flag|peer:codex peer:claude "
+is "10: --self is believed over the ancestry" "$(val self)|$(val self_source)|$(kinds)" "muse|flag|peer:codex peer:claude peer:agy "
 # Where there is no /proc the ancestry is read from ps, whose command name may be a path.
 OUT="$(ancestry 'PEER_PROC_ROOT=""; ps() { case "$*" in *"-p $$") echo "  900 -bash" ;; *"-p 900") echo "    1 /Users/t/.local/bin/claude" ;; *) return 1 ;; esac; }; main roster')"
-is "10: without /proc the harness is the ancestor ps names" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse "
+is "10: without /proc the harness is the ancestor ps names" "$?|$(val self)|$(val self_source)|$(kinds)" "0|claude|ancestry|peer:codex peer:muse peer:agy "
 OUT="$(ancestry 'PEER_PROC_ROOT=""; ps() { return 1; }; main roster')"
 is "10: ...and where ps cannot answer either, the harness is unknown and the roster still answers" "$?|$(first)|$(val self)" "0|outcome=peers|unknown"
 
@@ -1626,7 +1652,7 @@ fresh
 OUT="$(peer run --provider claude --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base no-such-ref)"
 is "10: ...and a base that names no commit forfeits the claude launch" "$(first)|$(val reason)" "outcome=forfeited|diff evidence could not be rendered: no-such-ref names no commit"
 SMALL_DIFF="$(git -C "$REPO" diff "$BASE_OID...HEAD" | wc -c | tr -d ' ')"
-for provider in codex muse; do
+for provider in codex muse agy; do
 	fresh
 	OUT="$(peer run --provider "$provider" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base "$BASE_OID")"
 	is "10: under --base $provider has the diff measured and nothing embedded" "$(first)|$(val evidence)|$(val diff_bytes)|$(grep -c 'EMBEDDED GIT EVIDENCE' "$A/peer-review.prompt")" "outcome=passed||$SMALL_DIFF|0"
@@ -1635,6 +1661,114 @@ for provider in codex muse; do
 	OUT="$(peer run --provider "$provider" --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --evidence-base "$BASE_OID")"
 	is "10: ...and --evidence-base still embeds it for $provider" "$(first)|$(val evidence)|$(val diff_bytes)" "outcome=passed|proved|"
 done
+
+# --- 11: agy, which this script never launches itself -----------------------------
+# The usage report's shape is the Antigravity CLI's; every value in it is made up.
+agy_usage() { # <group>...: each a space-separated list of <remaining fraction>@<reset time> buckets
+	local group bucket groups=""
+	for group in "$@"; do
+		groups="$groups${groups:+,}{\"name\":\"Models\",\"buckets\":["
+		for bucket in $group; do
+			groups="$groups{\"name\":\"Window\",\"remaining_fraction\":${bucket%@*},\"reset_time\":\"${bucket#*@}\"},"
+		done
+		groups="${groups%,}]}"
+	done
+	printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[%s]}}}\n' "$groups" >"$STEER/agy.usage"
+}
+agy_probe_case() { # <label> <expected first line> <expected reason>: preflight, against the usage report as it stands
+	OUT="$(peer preflight --provider agy 2>&1)"
+	is "11: $1" "$?|$(first)|$(val reason)" "0|$2|$3"
+}
+BIN="$BARE"
+fresh
+OUT="$(peer preflight --provider agy)"
+is "11: agy missing is absent, like muse" "$(first)|$(val reason)" "outcome=absent|missing binary"
+BIN="$NOHELPER"
+agy_probe_case "an agy with no peer-review-run on PATH is unavailable, and told why" "outcome=unavailable" "agy has no direct launch: peer-review-run absent from PATH"
+OUT="$(peer roster --self claude)"
+is "11: ...which the roster says once, as an unusable peer" "$(line_of agy)" "unusable=agy${TAB}agy has no direct launch: peer-review-run absent from PATH"
+BIN="$ALL"
+agy_probe_case "a signed-in agy with allowance left is available" "outcome=available" ""
+OUT="$(peer roster --self claude)"
+is "11: ...and a peer to launch, with what its launch has to be told" "$(line_of agy)" "peer=agy${TAB}available${TAB}Its read-only posture is an instruction and not a sandbox, because its shell stays available."
+OUT="$(peer roster --self agy)"
+is "11: a cycle agy runs asks the other three" "$(val self)|$(kinds)" "agy|peer:codex peer:claude peer:muse "
+fresh
+echo "Not signed in. Run agy login." >"$STEER/agy.login"
+OUT="$(GEMINI_API_KEY=k peer preflight --provider agy)"
+is "11: an agy that is not signed in is unavailable in the probe's own words, and no API key defers it" "$?|$(first)|$(val reason)" "0|outcome=unavailable|Not signed in. Run agy login."
+[ ! -e "$STEER/agy.asked" ]
+ok "11: ...its usage never asked for" $?
+
+fresh
+agy_usage "0@2027-01-04T00:00:00Z"
+agy_probe_case "a signed-in agy whose one bucket is empty is unavailable: the allowance is spent, until the time named" "outcome=unavailable" "agy allowance spent, resets 2027-01-04T00:00:00Z"
+OUT="$(peer roster --self claude)"
+is "11: ...and unusable on the roster, with that reason" "$(first)|$(line_of agy)" "outcome=peers|unusable=agy${TAB}agy allowance spent, resets 2027-01-04T00:00:00Z"
+agy_usage "0.0@2027-01-04T00:00:00Z 1@2027-01-02T00:00:00Z"
+agy_probe_case "one empty bucket empties its group, whatever the others hold" "outcome=unavailable" "agy allowance spent, resets 2027-01-04T00:00:00Z"
+agy_usage "0@2027-01-02T00:00:00Z 0@2027-01-09T00:00:00Z" "0@2027-01-05T00:00:00Z 0.4@2027-01-03T00:00:00Z"
+agy_probe_case "with every group empty the time is that of the first group to have nothing empty left" "outcome=unavailable" "agy allowance spent, resets 2027-01-05T00:00:00Z"
+agy_usage "0@2027-01-04T00:00:00Z" "0.25@2027-01-05T00:00:00Z"
+agy_probe_case "a group with something left in every bucket is a peer to launch: partly spent is available" "outcome=available" ""
+agy_usage "0.01@2027-01-04T00:00:00Z"
+agy_probe_case "so is a last hundredth" "outcome=available" ""
+agy_usage
+agy_probe_case "a report with no groups says nothing" "outcome=available" ""
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models"}]}}}' >"$STEER/agy.usage"
+agy_probe_case "nor does a group with no buckets to read" "outcome=available" ""
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":"0","reset_time":"2027-01-04T00:00:00Z"}]}]}}}' >"$STEER/agy.usage"
+agy_probe_case "nor a fraction that is no number" "outcome=available" ""
+echo '{"status":"SUCCESS","response":"0 of your allowance is left"}' >"$STEER/agy.usage"
+agy_probe_case "nor a report of another shape" "outcome=available" ""
+echo 'usage: 0% left, resets tomorrow' >"$STEER/agy.usage"
+agy_probe_case "nor one that is no JSON" "outcome=available" ""
+agy_usage "0@2027-01-04T00:00:00Z"
+echo 1 >"$STEER/agy.usage.rc"
+agy_probe_case "nor a spent report from a usage command that failed" "outcome=available" ""
+rm "$STEER/agy.usage.rc"
+OUT="$(nojq preflight --provider agy 2>&1)"
+is "11: without jq the report cannot be read, so a spent agy stays available, and nothing is said on stderr" "$?|$OUT" "0|outcome=available
+reason=
+provider=agy"
+is "11: (each of those probes asked for the report)" "$(wc -l <"$STEER/agy.asked" | tr -d ' ')" 13
+[ ! -e "$STEER/agy.launched" ] && [ ! -e "$STEER/helper.calls" ]
+ok "11: no probe launched a review" $?
+
+fresh
+OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
+is "11: agy is reviewed through peer-review-run, as one long attempt with no model named" "$(cat "$STEER/helper.calls")" \
+	"--provider agy --worktree $REPO --prompt-file $A/peer-review.prompt --artifact-root $A/peer-review-run --timeout 540 --attempts 1 --effort medium"
+is "11: ...and its pass is a pass, its review the file the helper names" "$?|$(first)|$(val provider)|$(val path)|$(val budget)|$(val review_file)" \
+	"0|outcome=passed|agy|helper|long|$A/peer-review-run/session/attempt-1/review.txt"
+fresh
+echo unavailable >"$STEER/helper.mode"
+echo "agy exited 3: the allowance is spent" >"$STEER/helper.reason"
+OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
+is "11: the helper's unavailable is carried with its reason" "$?|$(first)|$(val reason)|$(val path)" "0|outcome=unavailable|agy exited 3: the allowance is spent|helper"
+
+no_launch_case() { # <label> <expected reason> <expected path>: a run that must start nothing
+	OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS" --base "$BASE_OID")"
+	is "11: $1" "$?|$(first)|$(val reason)|$(val path)|$(val fallback_reason)" "0|outcome=unavailable|agy has no direct launch: $2|$3|"
+	[ ! -e "$STEER/agy.launched" ] && [ ! -e "$A/manual.state" ] && [ -z "$(find "$A" -name 'manual-attempt-*')" ]
+	ok "11: ...with no agy started and no direct launch recorded" $?
+	is "11: ...which the attempt's record says too" "$(peer record --artifact-dir "$A" | head -n 1)" "outcome=unavailable"
+}
+fresh
+BIN="$NOHELPER"
+no_launch_case "without peer-review-run an agy run is unavailable, not a direct launch" "peer-review-run absent from PATH" ""
+BIN="$ALL"
+fresh
+echo usage-agy >"$STEER/helper.mode"
+no_launch_case "so is one under a helper that predates agy, in the helper's own words" "peer-review-run predates this launch: peer-review-run: unsupported --provider 'agy' (claude|codex|muse)" helper
+fresh
+echo passed-nofile >"$STEER/helper.mode"
+no_launch_case "and one whose helper named no review file, where codex would be launched directly" "helper result carried no usable reviewFile" helper
+fresh
+echo usage-other >"$STEER/helper.mode"
+OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
+is "11: any other usage error of the helper is the call's own failure, for agy as for muse" "$(first)|$(val reason)" \
+	"outcome=failed|peer-review-run exited 64 with no result line: peer-review-run: --timeout must be a positive number of seconds (got '0')"
 
 if [ "$fails" -gt 0 ]; then
 	printf 'review-cycle peer helper test: %d/%d checks FAILED.\n' "$fails" "$checks" >&2
