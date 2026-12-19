@@ -127,7 +127,7 @@ It answers in `key=value` lines with `outcome=` first, and exits 0 for every out
 
 **Ask the roster once per run**, unless `peer-opinions=off`, which asks nothing and launches nobody: `peer.sh roster`.
 A new run always asks again: nothing a run learned about a peer carries into another run, one the same orchestrator starts later in the same session included.
-It answers with the peers of this run: every harness the script knows except the one running the cycle, which it reads from its own process ancestry and names as `self`, each one probed.
+The roster answers with the peers of this run: every harness the script knows except the one running the cycle, which it reads from its own process ancestry and names as `self`, each one probed.
 A `peer=` line is a peer to launch every round, and carries the provider's id, what its probe answered, and its launch note.
 `available` and `deferred` both mean launch: `deferred` is a probe that could not tell (an API key set beside a failed login probe, or a CLI too old to have the probe's subcommand), and changes nothing a run does.
 The launch note is what a launch of that provider has to be told beside the command, `-` where there is nothing: hold to it for every launch of that provider, and copy it into the prompt of the role that makes the launch.
