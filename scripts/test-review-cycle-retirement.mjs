@@ -2873,9 +2873,10 @@ const PEER_LAUNCH_CHECKS = 20;
       /Set the caller-side tool wait/.test(codexStep),
     "peer launch form",
   );
-  // The one rule for when a launch's `unavailable` ends a peer for the run. Both
-  // mirrors are held to this literal, so their words cannot part, and the count
-  // beside it fails a second statement of the rule elsewhere in the step.
+  // One literal for both mirrors, so their words cannot part. Its phrases
+  // "rest of the run" and "launches the peer again" occur once each, hence the
+  // count of two beside it: a repeat of either elsewhere in the step fails,
+  // and a restatement in other words gets past it.
   const firstLaunchRule =
     "\n\n**The first launch decides, for every peer.**\n" +
     "Where a peer's first real launch of the run answers an auth/usage `unavailable`, the roster was wrong about that peer: it is out for the rest of the run, stated once.\n" +
