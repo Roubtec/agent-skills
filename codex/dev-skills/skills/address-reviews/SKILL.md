@@ -319,7 +319,7 @@ Either condition failing means redrive or resume that entry, never silent adopti
 
 ### Phase B — fresh review
 
-Spawn one fresh `explorer` Reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch every peer the roster lists, each unless disabled or found unavailable since.
+Spawn one fresh `explorer` Reviewer per packet-bearing PR only once that entry's fixer commits are on disk — its packet returned and adopted under the hard-check above — and, at the same moment for each entry, launch every peer the roster lists, each unless disabled or out for the run.
 Complete every required fix-up and re-review in that wave before releasing dependents into Phase A, so an ordinary parent fix-up changes the tip that dependents are later pinned to rather than leaving already-reviewed dependents on the old tip; a parent tip changed again by a later rerun goes through **Descendant invalidation** above.
 Give it the verbatim review items and proposed dispositions from that PR's packet, its **pinned** effective review base (the OID that entry's latest rebase landed on, from the packet — or, where no rebase ran for it, the effective base you pinned for it at setup by the rule above — the invocation-named target's own pinned OID on a `no-rebase` batch where the invocation named one, else the commit its `baseRefName` resolved to; never `origin/<base>` or a bare `baseRefName`), branch, and worktree path — never the fixer's reasoning.
 Use `address-review` step 6's reviewer contract.
@@ -327,7 +327,7 @@ It edits nothing and reports Pass or numbered Issues.
 
 Give every peer those same inputs verbatim, not the fixer's reasoning or the Reviewer's execution steps.
 Read the `review-cycle` skill's *The peer step* before the batch's first peer launch: every rule it states binds this batch whole, later additions included.
-Launch from each entry's worktree; an auth/usage failure on a classify-at-first-invocation attempt makes that peer unavailable for all later entries and rounds.
+Launch from each entry's worktree; the batch is one run, so a peer that section's first-launch rule ends is out for all later entries and rounds.
 Share that section's one session-local adaptive throttle across every entry and round in this batch, queue launches it holds, and surface every step-down in the batch summary.
 Always wait for the Reviewer, and for every peer that was launched, before deciding this entry's outcome; carry a disabled or unavailable outcome forward explicitly.
 Decide each entry's round by the `review-cycle` gate, relaying findings verbatim per that skill.

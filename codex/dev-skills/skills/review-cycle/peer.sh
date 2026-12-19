@@ -22,16 +22,11 @@
 #              self=<id> | unknown
 #                         the harness left out
 #              self_source=flag | ancestry | none
-#              peer=<id> TAB <available|deferred> TAB <never|first|any> TAB <launch note, or ->
+#              peer=<id> TAB <available|deferred> TAB <launch note, or ->
 #                         launch it with `run --provider <id>`. `deferred` is
-#                         a probe that could not tell, which the first launch
-#                         settles. The third field is which launch's
-#                         auth/usage `unavailable` ends that peer for the rest
-#                         of the run: none of them, where it is that round's
-#                         outcome and no more; the run's first, which is what
-#                         a `deferred` probe leaves to it; or any. The note is
-#                         what a launch of that provider has to be told beside
-#                         the command.
+#                         a probe that could not tell, and is launched like an
+#                         `available` one. The note is what a launch of that
+#                         provider has to be told beside the command.
 #              unusable=<id> TAB <the probe's reason>
 #                         no such peer this run: said once, with that reason
 #              absent=<id>
@@ -308,17 +303,13 @@ emit() { # <outcome> <reason>
 #           is launched directly only where the helper is absent or predates
 #           it: a helper that knows muse and returned no usable review has
 #           spent the one long attempt the wait allows)
-#   drops   which launch's auth/usage `unavailable` ends the peer for the rest
-#           of the run, where its probe answered `available`: `never` or
-#           `any`. After a `deferred` probe the first launch stands in for the
-#           probe, so there `roster` answers a `never` as `first`
 #   note    what a launch of this provider has to be told beside the command,
 #           served by `roster`; the last field, so it may hold anything but a
 #           line break
 # shellcheck disable=SC2016 # the notes are literal text, backticks included
-PROVIDERS='codex|0|measure|--timeout 260||1|never|
-claude|0|embed|--timeout 260|opus|1|never|Managed hooks and organization settings policy can still apply to this `claude`: in a managed environment, disable peer opinions or first make sure those hooks cannot change the worktree, before launching it beside the Reviewer.
-muse|1|measure|--timeout 540 --attempts 1||0|any|Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the saved Muse setting of the user, which also decides how fast their Muse allowance is spent. Its read-only posture is an instruction and not a sandbox, because its shell stays available.'
+PROVIDERS='codex|0|measure|--timeout 260||1|
+claude|0|embed|--timeout 260|opus|1|Managed hooks and organization settings policy can still apply to this `claude`: in a managed environment, disable peer opinions or first make sure those hooks cannot change the worktree, before launching it beside the Reviewer.
+muse|1|measure|--timeout 540 --attempts 1||0|Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the saved Muse setting of the user, which also decides how fast their Muse allowance is spent. Its read-only posture is an instruction and not a sandbox, because its shell stays available.'
 
 provider_ids() { # the ids on one line, a space between them
 	local id ids=""
@@ -339,7 +330,7 @@ is_provider() { # <name>
 provider_setup() { # reads the row of $PROVIDER
 	local id
 	[ -n "$PROVIDER" ] || usage "--provider <id> is required (known: $(provider_ids))"
-	while IFS='|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL DROPS LAUNCH_NOTE; do
+	while IFS='|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL LAUNCH_NOTE; do
 		[ "$id" != "$PROVIDER" ] || return 0
 	done <<ROWS
 $PROVIDERS
@@ -351,7 +342,7 @@ ROWS
 # to what the provider itself reported as an error, never to the transcript it
 # echoes on stderr. One is narrower here: a `401` or a `429` is a status only
 # where no letter or digit touches it, because Muse ends a failure line with a
-# request id, and a status read out of that id's hex would drop the peer for
+# request id, and a status read out of that id's hex can drop the peer for
 # the rest of the run over an ordinary failure. Muse's own failures carry no
 # error word: a run that fails starts its line `agent loop failed`, and one
 # with no login `missing <vendor> credentials`.
@@ -455,7 +446,7 @@ ancestor_harness() { # <pid>: prints the provider id, or fails where no ancestor
 }
 
 cmd_roster() {
-	local self="$SELF_ARG" source=flag id drops lines="" outcome=none
+	local self="$SELF_ARG" source=flag id lines="" outcome=none
 	if [ -z "$self" ]; then
 		source=ancestry
 		self="$(ancestor_harness "$$")" || self=unknown source=none
@@ -469,9 +460,8 @@ cmd_roster() {
 		preflight_probe
 		case "$PF_OUTCOME" in
 		available | deferred)
-			outcome=peers drops="$DROPS"
-			if [ "$PF_OUTCOME" = deferred ] && [ "$drops" = never ]; then drops=first; fi
-			lines="$lines$(printf '\npeer=%s\t%s\t%s\t%s' "$id" "$PF_OUTCOME" "$drops" "${LAUNCH_NOTE:--}")"
+			outcome=peers
+			lines="$lines$(printf '\npeer=%s\t%s\t%s' "$id" "$PF_OUTCOME" "${LAUNCH_NOTE:--}")"
 			;;
 		absent) lines="$lines$(printf '\nabsent=%s' "$id")" ;;
 		*) lines="$lines$(printf '\nunusable=%s\t%s' "$id" "$(oneline "$PF_REASON")")" ;;
