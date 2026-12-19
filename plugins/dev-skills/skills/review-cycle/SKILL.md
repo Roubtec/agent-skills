@@ -161,9 +161,9 @@ A base the script cannot resolve forfeits such a launch rather than handing the 
 The script fits the wait to the review: prompt and diff above 150000 bytes together, the diff embedded or measured, get one long attempt instead of two short ones, which a provider whose reviews run long gets at any size; the answer's `budget` says which, so a `timeout` is read against it, and `--budget short` or `--budget long` forces either.
 
 **Review strength is pinned per invocation.**
-The script reviews at an explicit medium effort and names a model only for a provider its table holds one for.
+The script reviews at an explicit medium effort and names the model its table holds for the provider, where it holds one.
 For codex it holds none: codex exposes no stable non-dated alias to pin and naming a concrete id is barred by the never-dated-model-IDs rule, so there the model is the peer's configured high-capability default (the root `model` of `${CODEX_HOME:-~/.codex}/config.toml` — that configuration is what "configured high-capability model" means wherever these skills say it).
-Where the table holds none, a direct launch may still ask for a model stronger than the provider's default, and does without it where the provider refuses: the answer's `model` line is what that launch named, and is missing where it named none.
+Where the table holds none, the helper is given no model to name, while a direct launch may still ask for one stronger than the provider's default, and does without it where the provider refuses: the answer's `model` line is what that launch named, and is missing where it named none.
 The pin never writes back to the saved configuration.
 `--effort <level>` raises it for that one call, on the invoker's request or where you can name the risk in the change that warrants it.
 Record each peer's reported `model` and `effort` as its strength note for the round, and say in it where `strength_pin=differs`: the helper then reviewed at another strength than the one pinned.
