@@ -2,23 +2,51 @@
 # peer.sh — run one best-effort cross-harness peer review and classify its result.
 #
 # Usage:
+#   peer.sh roster [--self <codex|claude|muse|unknown>]
 #   peer.sh preflight --provider <codex|claude|muse>
 #   peer.sh run --provider <codex|claude|muse> --worktree <abs dir>
 #               (--artifact-root <abs dir> | --artifact-dir <abs dir>)
 #               (--facts <file> | --prompt-file <file>)
-#               [--evidence-base <ref> | --base <ref>] [--effort <level>]
+#               [--base <ref> | --evidence-base <ref>] [--effort <level>]
 #               [--budget <auto|short|long>] [--round <n>] [--deadline <seconds>]
 #   peer.sh collect --artifact-dir <abs dir> [--wait <seconds>]
 #   peer.sh record (--artifact-root <abs dir> | --artifact-dir <abs dir>)
 #               [--round <n>] [--provider <codex|claude|muse>]
 #
-# preflight  Probe one provider, once per run. Answers `outcome=available`,
+# roster     The peers of this run, asked once per run: every provider this
+#            script knows except the harness that is running the cycle, each
+#            with what `preflight` answers for it, one line per provider in
+#            the script's own order. It launches no review.
+#              outcome=peers | none
+#                         none: nothing below is a `peer=` line
+#              self=<id> | unknown
+#                         the harness left out
+#              self_source=flag | ancestry | none
+#              peer=<id> TAB <available|deferred> TAB <launch note, or ->
+#                         launch it with `run --provider <id>`. `deferred` is
+#                         a probe that could not tell, and is launched like an
+#                         `available` one. The note is what a launch of that
+#                         provider has to be told beside the command.
+#              unusable=<id> TAB <the probe's reason>
+#                         no such peer this run: said once, with that reason
+#              absent=<id>
+#                         not installed here: nothing is said about it
+#            The harness running the cycle is --self where given. Otherwise it
+#            is the nearest ancestor process of this script that is a provider,
+#            by its command name or the name of its executable. The
+#            environment is not asked, because it is inherited: a codex
+#            started from a Claude session still carries `CLAUDECODE=1`. Where
+#            no ancestor is one, or the process table cannot be read, the
+#            answer is `self=unknown` and nobody is left out, which is also
+#            what `--self unknown` asks for.
+#
+# preflight  Probe one provider. Answers `outcome=available`,
 #            `outcome=unavailable` with the probe's diagnostic as `reason`,
 #            `outcome=deferred` (the probe cannot tell: an API key is set
 #            beside a failed login probe, or this `claude` has no
 #            `auth status`; the first real launch classifies instead), or, for
 #            muse only, `outcome=absent` when the binary is not installed.
-#            It launches no review.
+#            It launches no review, and `roster` asks it of every peer.
 #
 # run        Review the committed state of --worktree, read-only. --effort
 #            <low|medium|high|xhigh|max> (default medium; codex offers no max)
@@ -38,22 +66,25 @@
 #            is added to it. What else an attempt leaves is in that directory
 #            too: the helper's tree under `peer-review-run/`, and a direct
 #            launch's `manual.state`, `manual-attempt-<n>/` and `manual.result`.
-#            --evidence-base <ref> (needs --facts; required for claude, whose
-#            read-only tools cannot run git) embeds the log and diff of
-#            <ref>..HEAD in the prompt between fixed markers, asks the peer for
-#            three proof lines, and checks them on the result.
+#            --base <ref> names the review's base for every provider, and
+#            what is done with it is the provider's: codex and muse read the
+#            diff themselves, so it is only measured, while claude, whose
+#            read-only tools cannot run git, has it embedded. Embedded (needs
+#            --facts) means the log and diff of <ref>..HEAD go into the prompt
+#            between fixed markers, the peer is asked for three proof lines,
+#            and they are checked on the result. --evidence-base <ref> embeds
+#            for any provider.
 #
 #            The attempt budget follows the size of the review: the bytes of
-#            the assembled prompt (`prompt_bytes=`) and, under --base <ref>,
-#            which names the review's base where the prompt does not embed
-#            the diff, the bytes of `git diff <ref>...HEAD` as well
+#            the assembled prompt (`prompt_bytes=`) and, where --base is only
+#            measured, the bytes of `git diff <ref>...HEAD` as well
 #            (`diff_bytes=`). Up to 150000 bytes together, codex and claude
 #            get two attempts of 260 seconds (`budget=short`); above it, one
 #            attempt of 540 (`budget=long`), which is what muse gets at any
-#            size. --budget short|long forces either. Under --evidence-base
-#            the diff is in the prompt and counted there. With neither flag
-#            only the prompt is measured, and a --base that names no commit,
-#            or one sharing no history with HEAD, adds nothing and prints no
+#            size. --budget short|long forces either. An embedded diff is in
+#            the prompt and counted there. With neither flag only the prompt
+#            is measured, and a measured --base that names no commit, or one
+#            sharing no history with HEAD, adds nothing and prints no
 #            `diff_bytes=`. Where 150000 comes
 #            from: of the last 60 pull requests merged here by November 2026,
 #            the largest quarter had diffs above about 160000 bytes. No
@@ -114,7 +145,8 @@
 #            all; neither is a review outcome. Writing the record is best
 #            effort: a failure is one line on stderr and changes no answer.
 #
-# Output: `key=value` lines on stdout, `outcome=` first, then `reason=` (the
+# Output: `key=value` lines on stdout, `outcome=` first: for `roster` the lines
+# listed under it, and for every other command `reason=` next (the
 # helper's reason verbatim; on the direct launch the provider's own diagnostic,
 # or exactly `empty output` / `garbled output`; whole whatever its length, a
 # line break or tab in it written as a space), `provider=`, `path=helper` or
@@ -155,7 +187,8 @@
 # Needs jq to read a `peer-review-run` or claude result (without it codex is
 # launched directly), and for the direct launch a way to tell one process
 # from a later one under its PID: Linux /proc, or `ps` where there is none
-# (macOS). Written for bash 3.2 and later.
+# (macOS). `roster` reads its ancestry from the same two.
+# Written for bash 3.2 and later.
 set -u
 umask 077
 
@@ -206,7 +239,7 @@ is_count() {
 	[ "$1" -gt 0 ] 2>/dev/null
 }
 
-PROVIDER="" WORKTREE="" ADIR="" AROOT="" FACTS="" PROMPT_SRC="" EVIDENCE_BASE="" BASE=""
+PROVIDER="" WORKTREE="" ADIR="" AROOT="" FACTS="" PROMPT_SRC="" EVIDENCE_BASE="" BASE="" SELF_ARG=""
 DEADLINE="$DEADLINE_DEFAULT" WAIT="$WAIT_DEFAULT" BUDGET_ARG=auto ROUND="" RECORD=""
 R_PATH="" R_FALLBACK="" R_ATTEMPT="" R_REVIEW="" R_MODEL="" R_EFFORT="" R_PIN="" R_EVIDENCE="" R_PID="" R_TEARDOWN=""
 R_BUDGET="" R_BYTES="" R_DIFF="" R_BASIS=""
@@ -251,28 +284,65 @@ emit() { # <outcome> <reason>
 	record_put "$text"
 }
 
-# What differs per provider: the helper's attempt budget before the review's
-# size is known (muse gets one long attempt at any size, because a retry would
-# start a slow review over inside the same wait),
-# the model pin (codex and muse expose no stable alias to name), and whether
-# the direct launch takes over from a helper that ran (muse is launched directly
-# only where the helper is absent or predates it: a helper that knows muse and
-# returned no usable review has spent the one long attempt the wait allows).
-provider_setup() {
-	case "$PROVIDER" in
-	codex) BUDGET="--timeout 260" MODEL="" MANUAL=1 ;;
-	claude) BUDGET="--timeout 260" MODEL=opus MANUAL=1 ;;
-	muse) BUDGET="--timeout 540 --attempts 1" MODEL="" MANUAL=0 ;;
-	'') usage "--provider <codex|claude|muse> is required" ;;
-	*) usage "unknown provider: $PROVIDER (codex, claude or muse)" ;;
-	esac
+# The providers, one row each, in the order `roster` lists them. Adding a
+# harness is one row here, its probe in `preflight_probe`, its direct launch in
+# `launch_manual` and, in `classify_dead`, where that launch leaves its review.
+# The fields, `|` between them:
+#   id      the --provider value, and the name its process is known by
+#   quiet   1 for a harness most machines do not carry: its missing binary is
+#           `absent`, which a run says nothing about, and not `unavailable`
+#   base    what --base does: `embed` where the provider's read-only tools
+#           cannot run git, so it can see the diff only in its prompt, and
+#           `measure` where it reads the diff itself
+#   budget  the helper's attempt budget before the review's size is known (muse
+#           gets one long attempt at any size, because a retry would start a
+#           slow review over inside the same wait)
+#   model   the model every launch names (codex and muse expose no stable
+#           alias to name; a direct muse launch asks for MUSE_MODEL instead)
+#   manual  whether the direct launch takes over from a helper that ran (muse
+#           is launched directly only where the helper is absent or predates
+#           it: a helper that knows muse and returned no usable review has
+#           spent the one long attempt the wait allows)
+#   note    what a launch of this provider has to be told beside the command,
+#           served by `roster`; the last field, so it may hold anything but a
+#           line break
+# shellcheck disable=SC2016 # the notes are literal text, backticks included
+PROVIDERS='codex|0|measure|--timeout 260||1|
+claude|0|embed|--timeout 260|opus|1|Managed hooks and organization settings policy can still apply to this `claude`: in a managed environment, disable peer opinions or first make sure those hooks cannot change the worktree, before launching it beside the Reviewer.
+muse|1|measure|--timeout 540 --attempts 1||0|Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the saved Muse setting of the user, which also decides how fast their Muse allowance is spent. Its read-only posture is an instruction and not a sandbox, because its shell stays available.'
+
+provider_ids() { # the ids on one line, a space between them
+	local id ids=""
+	while IFS='|' read -r id _; do ids="$ids $id"; done <<ROWS
+$PROVIDERS
+ROWS
+	printf '%s\n' "${ids# }"
+}
+
+is_provider() { # <name>
+	local id
+	for id in $(provider_ids); do
+		[ "$id" != "$1" ] || return 0
+	done
+	return 1
+}
+
+provider_setup() { # reads the row of $PROVIDER
+	local id
+	[ -n "$PROVIDER" ] || usage "--provider <id> is required (known: $(provider_ids))"
+	while IFS='|' read -r id QUIET ON_BASE BUDGET MODEL MANUAL LAUNCH_NOTE; do
+		[ "$id" != "$PROVIDER" ] || return 0
+	done <<ROWS
+$PROVIDERS
+ROWS
+	usage "unknown provider: $PROVIDER (known: $(provider_ids))"
 }
 
 # The signals `peer-review-run` classifies as an unavailable peer, applied only
 # to what the provider itself reported as an error, never to the transcript it
 # echoes on stderr. One is narrower here: a `401` or a `429` is a status only
 # where no letter or digit touches it, because Muse ends a failure line with a
-# request id, and a status read out of that id's hex would drop the peer for
+# request id, and a status read out of that id's hex can drop the peer for
 # the rest of the run over an ordinary failure. Muse's own failures carry no
 # error word: a run that fails starts its line `agent loop failed`, and one
 # with no login `missing <vendor> credentials`.
@@ -288,45 +358,116 @@ probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 	PROBE_OUT="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
 }
 
-cmd_preflight() {
-	provider_setup
+preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
+	PF_OUTCOME=unavailable PF_REASON=""
 	if ! command -v "$PROVIDER" >/dev/null 2>&1; then
-		if [ "$PROVIDER" = muse ]; then emit absent 'missing binary'; else emit unavailable 'missing binary'; fi
+		PF_REASON='missing binary'
+		[ "$QUIET" != 1 ] || PF_OUTCOME=absent
 		return 0
 	fi
 	case "$PROVIDER" in
 	codex)
 		probe codex login status
 		if [ "$PROBE_RC" = 0 ]; then
-			emit available ''
+			PF_OUTCOME=available
 		elif [ -n "${CODEX_API_KEY:-}" ]; then
-			emit deferred 'codex login status failed while CODEX_API_KEY is set'
+			PF_OUTCOME=deferred PF_REASON='codex login status failed while CODEX_API_KEY is set'
 		else
-			emit unavailable "${PROBE_OUT:-codex login status exited $PROBE_RC}"
+			PF_REASON="${PROBE_OUT:-codex login status exited $PROBE_RC}"
 		fi
 		;;
 	claude)
 		probe claude auth status
 		if [ "$PROBE_RC" = 0 ]; then
-			emit available ''
+			PF_OUTCOME=available
 		elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
-			emit deferred 'claude auth status failed while ANTHROPIC_API_KEY is set'
+			PF_OUTCOME=deferred PF_REASON='claude auth status failed while ANTHROPIC_API_KEY is set'
 		elif printf '%s\n' "$PROBE_OUT" | grep -Eiq "unknown (command|option|argument)|unrecognized|invalid (command|argument)|no such command|is not a .*command"; then
-			emit deferred 'this claude has no auth status subcommand'
+			PF_OUTCOME=deferred PF_REASON='this claude has no auth status subcommand'
 		else
-			emit unavailable "${PROBE_OUT:-claude auth status exited $PROBE_RC}"
+			PF_REASON="${PROBE_OUT:-claude auth status exited $PROBE_RC}"
 		fi
 		;;
 	muse)
 		probe muse usage
 		if [ "$PROBE_RC" = 0 ]; then
-			emit available ''
+			PF_OUTCOME=available
 		else
-			emit unavailable "${PROBE_OUT:-muse usage exited $PROBE_RC}"
+			PF_REASON="${PROBE_OUT:-muse usage exited $PROBE_RC}"
 		fi
 		;;
 	esac
-	return 0
+}
+
+cmd_preflight() {
+	provider_setup
+	preflight_probe
+	emit "$PF_OUTCOME" "$PF_REASON"
+}
+
+# --- the roster ----------------------------------------------------------------
+
+# The harness running the cycle is the nearest ancestor that is a provider. A
+# process is one by its command name or by the basename of its executable, and
+# each is needed: claude runs from a file named for its version, and a
+# sandboxed muse re-executes itself as /proc/self/exe, which leaves `exe` as
+# its command name. `ps` has no executable to offer, so without /proc the
+# command name, which may be a path there, is all that is read.
+ancestor_harness() { # <pid>: prints the provider id, or fails where no ancestor is one
+	local pid="$1" stat rest comm exe parent name hops=0
+	while [ "$hops" -lt 64 ]; do
+		hops=$((hops + 1))
+		case "$pid" in '' | 0 | *[!0-9]*) return 1 ;; esac
+		comm="" exe="" parent=""
+		if [ -n "$PEER_PROC_ROOT" ]; then
+			stat="$(cat "$PEER_PROC_ROOT/$pid/stat" 2>/dev/null)" || return 1
+			rest="${stat##*) }"
+			[ "$rest" != "$stat" ] || return 1
+			IFS=' ' read -r _ parent _ <<<"$rest"
+			comm="$(cat "$PEER_PROC_ROOT/$pid/comm" 2>/dev/null)"
+			exe="$(readlink "$PEER_PROC_ROOT/$pid/exe" 2>/dev/null)"
+			# What the link reads once the file was replaced under a running
+			# harness, as an upgrade in place does.
+			exe="${exe% (deleted)}"
+		else
+			stat="$(ps -o ppid= -o comm= -p "$pid" 2>/dev/null)" || return 1
+			IFS=' ' read -r parent comm <<<"$stat"
+			comm="${comm##*/}"
+		fi
+		for name in "$comm" "${exe##*/}"; do
+			if is_provider "$name"; then
+				printf '%s\n' "$name"
+				return 0
+			fi
+		done
+		pid="$parent"
+	done
+	return 1
+}
+
+cmd_roster() {
+	local self="$SELF_ARG" source=flag id lines="" outcome=none
+	if [ -z "$self" ]; then
+		source=ancestry
+		self="$(ancestor_harness "$$")" || self=unknown source=none
+	elif [ "$self" != unknown ] && ! is_provider "$self"; then
+		usage "unknown harness for --self: $self (known: $(provider_ids), or unknown)"
+	fi
+	for id in $(provider_ids); do
+		[ "$id" != "$self" ] || continue
+		PROVIDER="$id"
+		provider_setup
+		preflight_probe
+		case "$PF_OUTCOME" in
+		available | deferred)
+			outcome=peers
+			lines="$lines$(printf '\npeer=%s\t%s\t%s' "$id" "$PF_OUTCOME" "${LAUNCH_NOTE:--}")"
+			;;
+		absent) lines="$lines$(printf '\nabsent=%s' "$id")" ;;
+		*) lines="$lines$(printf '\nunusable=%s\t%s' "$id" "$(oneline "$PF_REASON")")" ;;
+		esac
+	done
+	printf 'outcome=%s\nself=%s\nself_source=%s%s\n' "$outcome" "$self" "$source" "$lines"
 }
 
 # --- process identity --------------------------------------------------------
@@ -861,9 +1002,12 @@ cmd_run() {
 	if [ -n "$FACTS" ] && [ -n "$PROMPT_SRC" ]; then usage "give --facts or --prompt-file, not both"; fi
 	[ -n "$FACTS$PROMPT_SRC" ] || usage "give --facts <file> or --prompt-file <file>"
 	[ -s "$FACTS$PROMPT_SRC" ] || usage "not a readable, non-empty file: $FACTS$PROMPT_SRC"
-	if [ -n "$EVIDENCE_BASE" ] && [ -z "$FACTS" ]; then usage "--evidence-base needs --facts"; fi
 	if [ -n "$EVIDENCE_BASE" ] && [ -n "$BASE" ]; then usage "give --evidence-base or --base, not both: embedded evidence is measured in the prompt"; fi
-	if [ "$PROVIDER" = claude ] && [ -z "$EVIDENCE_BASE" ]; then usage "--provider claude needs --evidence-base <ref>: its read-only tools cannot run git"; fi
+	if [ "$ON_BASE" = embed ]; then
+		[ -n "$EVIDENCE_BASE$BASE" ] || usage "--provider $PROVIDER needs --base <ref>: its read-only tools cannot run git"
+		EVIDENCE_BASE="$EVIDENCE_BASE$BASE" BASE=""
+	fi
+	if [ -n "$EVIDENCE_BASE" ] && [ -z "$FACTS" ]; then usage "a base whose diff is embedded in the prompt needs --facts"; fi
 	is_count "$DEADLINE" || usage "--deadline needs a positive number of seconds"
 	case "$EFFORT" in
 	low | medium | high | xhigh) ;;
@@ -993,8 +1137,8 @@ main() {
 		awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SELF"
 		exit 0
 		;;
-	preflight | run | collect | record) ;;
-	'') usage "name a command: preflight, run, collect or record" ;;
+	roster | preflight | run | collect | record) ;;
+	'') usage "name a command: roster, preflight, run, collect or record" ;;
 	*) usage "unknown command: $command" ;;
 	esac
 	while [ $# -gt 0 ]; do
@@ -1003,9 +1147,10 @@ main() {
 			awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$SELF"
 			exit 0
 			;;
-		--provider | --worktree | --artifact-root | --artifact-dir | --facts | --prompt-file | --evidence-base | --base | --effort | --budget | --round | --deadline | --wait)
+		--self | --provider | --worktree | --artifact-root | --artifact-dir | --facts | --prompt-file | --evidence-base | --base | --effort | --budget | --round | --deadline | --wait)
 			[ $# -ge 2 ] || usage "$1 needs a value"
 			case "$1" in
+			--self) SELF_ARG="$2" ;;
 			--provider) PROVIDER="$2" ;;
 			--worktree) WORKTREE="$2" ;;
 			--artifact-root) AROOT="$2" ;;
