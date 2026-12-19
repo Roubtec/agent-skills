@@ -2,16 +2,16 @@
 # peer.sh — run one best-effort cross-harness peer review and classify its result.
 #
 # Usage:
-#   peer.sh roster [--self <codex|claude|muse|unknown>]
-#   peer.sh preflight --provider <codex|claude|muse>
-#   peer.sh run --provider <codex|claude|muse> --worktree <abs dir>
+#   peer.sh roster [--self <codex|claude|muse|agy|unknown>]
+#   peer.sh preflight --provider <codex|claude|muse|agy>
+#   peer.sh run --provider <codex|claude|muse|agy> --worktree <abs dir>
 #               (--artifact-root <abs dir> | --artifact-dir <abs dir>)
 #               (--facts <file> | --prompt-file <file>)
 #               [--base <ref> | --evidence-base <ref>] [--effort <level>]
 #               [--budget <auto|short|long>] [--round <n>] [--deadline <seconds>]
 #   peer.sh collect --artifact-dir <abs dir> [--wait <seconds>]
 #   peer.sh record (--artifact-root <abs dir> | --artifact-dir <abs dir>)
-#               [--round <n>] [--provider <codex|claude|muse>]
+#               [--round <n>] [--provider <codex|claude|muse|agy>]
 #
 # roster     The peers of this run, asked once per run: every provider this
 #            script knows except the harness that is running the cycle, each
@@ -45,7 +45,15 @@
 #            `outcome=deferred` (the probe cannot tell: an API key is set
 #            beside a failed login probe, or this `claude` has no
 #            `auth status`; the first real launch classifies instead), or, for
-#            muse only, `outcome=absent` when the binary is not installed.
+#            muse and agy only, `outcome=absent` when the binary is not
+#            installed. agy is never deferred: its sign-in probe speaks for an
+#            API key and for application default credentials as it does for a
+#            login. It is `unavailable` where `peer-review-run` is not on PATH,
+#            which is its only launch, and where its allowance is spent, which
+#            its sign-in probe does not show and the free `agy usage --json`
+#            does: every group of that report holds a bucket with nothing
+#            left, and the reason names when the first group has it back. A
+#            report that cannot be read that way leaves agy `available`.
 #            It launches no review, and `roster` asks it of every peer.
 #
 # run        Review the committed state of --worktree, read-only. --effort
@@ -67,8 +75,8 @@
 #            too: the helper's tree under `peer-review-run/`, and a direct
 #            launch's `manual.state`, `manual-attempt-<n>/` and `manual.result`.
 #            --base <ref> names the review's base for every provider, and
-#            what is done with it is the provider's: codex and muse read the
-#            diff themselves, so it is only measured, while claude, whose
+#            what is done with it is the provider's: codex, muse and agy read
+#            the diff themselves, so it is only measured, while claude, whose
 #            read-only tools cannot run git, has it embedded. Embedded (needs
 #            --facts) means the log and diff of <ref>..HEAD go into the prompt
 #            between fixed markers, the peer is asked for three proof lines,
@@ -80,8 +88,8 @@
 #            measured, the bytes of `git diff <ref>...HEAD` as well
 #            (`diff_bytes=`). Up to 150000 bytes together, codex and claude
 #            get two attempts of 260 seconds (`budget=short`); above it, one
-#            attempt of 540 (`budget=long`), which is what muse gets at any
-#            size. --budget short|long forces either. An embedded diff is in
+#            attempt of 540 (`budget=long`), which is what muse and agy get at
+#            any size. --budget short|long forces either. An embedded diff is in
 #            the prompt and counted there. With neither flag only the prompt
 #            is measured, and a measured --base that names no commit, or one
 #            sharing no history with HEAD, adds nothing and prints no
@@ -95,7 +103,8 @@
 #            That launch hands codex the prompt as one argument, which Linux
 #            caps at 131072 bytes with 4 kB pages: a longer prompt is `failed`
 #            at launch whatever the budget, and --base, unlike
-#            --evidence-base, keeps the diff out of the prompt.
+#            --evidence-base, keeps the diff out of the prompt. The helper
+#            hands agy its prompt the same way on every launch.
 #
 #            Where `peer-review-run` is on PATH it is run exactly once, in the
 #            foreground: give this call a tool wait of at least 570 seconds.
@@ -105,7 +114,12 @@
 #            only where the helper is absent from PATH or predates it, as one
 #            attempt of twice --deadline that names the model this script
 #            holds as MUSE_MODEL: stronger than Muse's default, and in some
-#            plans only.
+#            plans only. agy is never launched directly: what configures its
+#            review is the settings file the helper writes for each attempt,
+#            and this script carries no second copy of that. Where the helper
+#            is absent from PATH, predates agy, or names no readable review
+#            file, `run` starts nothing and answers `outcome=unavailable` with
+#            a reason that says which.
 #            A launch that fails its identity handoff started no provider: it
 #            answers `failed` and exits 0. A launch that cannot be recorded is
 #            stopped again before `run` answers.
@@ -185,7 +199,8 @@
 # itself failed before it could classify anything; 64 on a usage error.
 #
 # Needs jq to read a `peer-review-run` or claude result (without it codex is
-# launched directly), and for the direct launch a way to tell one process
+# launched directly) and agy's usage report (without it a spent allowance goes
+# unseen), and for the direct launch a way to tell one process
 # from a later one under its PID: Linux /proc, or `ps` where there is none
 # (macOS). `roster` reads its ancestry from the same two.
 # Written for bash 3.2 and later.
@@ -285,8 +300,9 @@ emit() { # <outcome> <reason>
 }
 
 # The providers, one row each, in the order `roster` lists them. Adding a
-# harness is one row here, its probe in `preflight_probe`, its direct launch in
-# `launch_manual` and, in `classify_dead`, where that launch leaves its review.
+# harness is one row here, its probe in `preflight_probe` and, unless its row
+# says it is never launched directly, its direct launch in `launch_manual` and,
+# in `classify_dead`, where that launch leaves its review.
 # The fields, `|` between them:
 #   id      the --provider value, and the name its process is known by
 #   quiet   1 for a harness most machines do not carry: its missing binary is
@@ -295,21 +311,27 @@ emit() { # <outcome> <reason>
 #           cannot run git, so it can see the diff only in its prompt, and
 #           `measure` where it reads the diff itself
 #   budget  the helper's attempt budget before the review's size is known (muse
-#           gets one long attempt at any size, because a retry would start a
-#           slow review over inside the same wait)
+#           and agy get one long attempt at any size, because a retry would
+#           start a slow review over inside the same wait)
 #   model   the model every launch names (codex and muse expose no stable
-#           alias to name; a direct muse launch asks for MUSE_MODEL instead)
+#           alias to name; a direct muse launch asks for MUSE_MODEL instead;
+#           agy reviews on its CLI's own default)
 #   manual  whether the direct launch takes over from a helper that ran (muse
 #           is launched directly only where the helper is absent or predates
 #           it: a helper that knows muse and returned no usable review has
-#           spent the one long attempt the wait allows)
+#           spent the one long attempt the wait allows), or `never` for a
+#           provider this script does not launch itself, which is
+#           `unavailable` wherever a `1` would be launched directly (agy: what
+#           configures its review is the settings file `peer-review-run`
+#           writes, and no second copy of that is kept here)
 #   note    what a launch of this provider has to be told beside the command,
 #           served by `roster`; the last field, so it may hold anything but a
 #           line break
 # shellcheck disable=SC2016 # the notes are literal text, backticks included
 PROVIDERS='codex|0|measure|--timeout 260||1|
 claude|0|embed|--timeout 260|opus|1|Managed hooks and organization settings policy can still apply to this `claude`: in a managed environment, disable peer opinions or first make sure those hooks cannot change the worktree, before launching it beside the Reviewer.
-muse|1|measure|--timeout 540 --attempts 1||0|Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the saved Muse setting of the user, which also decides how fast their Muse allowance is spent. Its read-only posture is an instruction and not a sandbox, because its shell stays available.'
+muse|1|measure|--timeout 540 --attempts 1||0|Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the saved Muse setting of the user, which also decides how fast their Muse allowance is spent. Its read-only posture is an instruction and not a sandbox, because its shell stays available.
+agy|1|measure|--timeout 540 --attempts 1||never|Its read-only posture is an instruction and not a sandbox, because its shell stays available.'
 
 provider_ids() { # the ids on one line, a space between them
 	local id ids=""
@@ -358,11 +380,32 @@ probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 	PROBE_OUT="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
 }
 
+# Prints when a spent agy allowance is back, and fails unless the usage report
+# was read and every group in it holds a bucket with nothing left: which group
+# the CLI's default model draws on is not known here, so one group with
+# something left is a peer to launch. A group is back once its last empty
+# bucket resets, and the allowance with the first such group.
+agy_spent_until() {
+	local report
+	report="$(agy usage --json 2>/dev/null </dev/null)" || return 1
+	printf '%s\n' "$report" | jq -er '
+		.command.data.groups
+		| select(type == "array" and length > 0)
+		| map([.buckets[] | select(.remaining_fraction == 0) | .reset_time | tostring] | max)
+		| select(all(. != null))
+		| min' 2>/dev/null
+}
+
 preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
+	local back
 	PF_OUTCOME=unavailable PF_REASON=""
 	if ! command -v "$PROVIDER" >/dev/null 2>&1; then
 		PF_REASON='missing binary'
 		[ "$QUIET" != 1 ] || PF_OUTCOME=absent
+		return 0
+	fi
+	if [ "$MANUAL" = never ] && ! command -v peer-review-run >/dev/null 2>&1; then
+		PF_REASON="$PROVIDER has no direct launch: $HELPER_ABSENT"
 		return 0
 	fi
 	case "$PROVIDER" in
@@ -394,6 +437,19 @@ preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
 			PF_OUTCOME=available
 		else
 			PF_REASON="${PROBE_OUT:-muse usage exited $PROBE_RC}"
+		fi
+		;;
+	agy)
+		# No API key defers this one: the sign-in probe speaks for a key and
+		# for application default credentials as it does for a login. It
+		# still succeeds once the allowance is spent, hence the second read.
+		probe agy login --status
+		if [ "$PROBE_RC" != 0 ]; then
+			PF_REASON="${PROBE_OUT:-agy login --status exited $PROBE_RC}"
+		elif back="$(agy_spent_until)"; then
+			PF_REASON="agy allowance spent, resets $back"
+		else
+			PF_OUTCOME=available
 		fi
 		;;
 	esac
@@ -750,7 +806,7 @@ emit_verdict() { # <passed|issues> <reason> <review file>
 
 # --- the helper path ---------------------------------------------------------
 
-run_helper() { # returns 0 when it emitted a result, 1 when the direct launch must take over
+run_helper() { # returns 0 when it emitted a result, 1 when what follows the helper must take over
 	local out="$ADIR/peer-review-run.out" err="$ADIR/peer-review-run.stderr" rc last outcome reason review restated restate seen
 	R_PATH=helper
 	# shellcheck disable=SC2086 # BUDGET is a fixed flag list, split on purpose
@@ -768,7 +824,7 @@ run_helper() { # returns 0 when it emitted a result, 1 when the direct launch mu
 		# A helper that predates this provider, or a flag of its launch, answers
 		# with a usage error and no result: it started no review, so the direct
 		# launch takes over. Any other error is this call's own failure.
-		if [ "$MANUAL" = 0 ] && [ "$rc" = 64 ] && printf '%s\n' "$reason" | grep -Eq -- '--provider|--attempts'; then
+		if [ "$MANUAL" != 1 ] && [ "$rc" = 64 ] && printf '%s\n' "$reason" | grep -Eq -- '--provider|--attempts'; then
 			R_FALLBACK="peer-review-run predates this launch: $reason"
 			return 1
 		else
@@ -811,7 +867,7 @@ run_helper() { # returns 0 when it emitted a result, 1 when the direct launch mu
 			else
 				emit forfeited 'garbled output'
 			fi
-		elif [ "$MANUAL" = 1 ]; then
+		elif [ "$MANUAL" != 0 ]; then
 			R_FALLBACK="$UNUSABLE_REVIEW" R_MODEL="" R_EFFORT="" R_PIN=""
 			return 1
 		else
@@ -995,6 +1051,7 @@ classify_dead() { # <attempt dir> <timed out: 0|1>
 }
 
 cmd_run() {
+	local why
 	provider_setup
 	[ -n "$WORKTREE" ] || usage "--worktree <abs dir> is required"
 	if [ -n "$AROOT" ] && [ -n "$ADIR" ]; then usage "give --artifact-root or --artifact-dir, not both"; fi
@@ -1034,6 +1091,11 @@ cmd_run() {
 	fi
 	if [ "$PROVIDER" = claude ]; then
 		command -v jq >/dev/null 2>&1 || die "jq is required to read the claude result"
+	fi
+	if [ "$MANUAL" = never ]; then
+		why="$R_FALLBACK" R_FALLBACK=""
+		emit unavailable "$PROVIDER has no direct launch: $why"
+		return 0
 	fi
 	[ "$PROVIDER" != muse ] || ASKED_MODEL="$MUSE_MODEL"
 	start_manual 1
