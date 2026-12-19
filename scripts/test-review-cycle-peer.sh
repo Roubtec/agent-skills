@@ -1591,7 +1591,9 @@ OUT="$(ancestry 'node $$ 3 bash /usr/bin/bash; node 3 1 sh /usr/bin/dash; node 1
 is "10: ...as is one known only by the name of its executable" "$(val self)|$(val self_source)|$(kinds)" "muse|ancestry|peer:codex peer:claude "
 OUT="$(ancestry 'node $$ 1 bash /usr/bin/bash; node 1 0 codex /usr/local/lib/codex/codex-linux-sandbox; main roster')"
 is "10: ...at PID 1 of a sandbox too" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
-OUT="$(ancestry 'node $$ 900 bash; node 900 901 codex; node 901 7 "bash) S 7 (claude" /usr/bin/bash; node 7 1 claude; node 1 0 docker-init; main roster')"
+# The process between the script and its harness is the one whose command name
+# has to be read past: taken at its first parenthesis, its parent would be 7.
+OUT="$(ancestry 'node $$ 901 bash; node 901 900 "bash) S 7 (claude" /usr/bin/bash; node 900 7 codex; node 7 1 claude; node 1 0 docker-init; main roster')"
 is "10: the nearest harness decides, past a command name that holds a parenthesis: a codex started from a claude session is codex" "$(val self)|$(kinds)" "codex|peer:claude peer:muse "
 OUT="$(ancestry 'node $$ 900 bash /usr/bin/bash; node 900 1 claude-wrapper /opt/tools/mycodex; node 1 0 init /usr/sbin/muse-init; main roster')"
 is "10: no ancestor that is a harness leaves nobody out" "$?|$(val self)|$(val self_source)|$(kinds)" "0|unknown|none|peer:codex peer:claude peer:muse "
