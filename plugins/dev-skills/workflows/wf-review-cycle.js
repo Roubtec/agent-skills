@@ -82,7 +82,7 @@
  * The peer roster
  * ---------------
  * Which reviewers a round asks is DATA: `CYCLE_PEER_PROVIDERS` in the section
- * below, today `codex` and `muse`. Every entry gets the same prompt, answers in
+ * below, today `codex`, `muse` and `agy`. Every entry gets the same prompt, answers in
  * the same shape, and is read, gated, grounded, and relayed on the same terms,
  * so adding a reviewer is one roster entry (plus the provider
  * `review-cycle-peer` runs under that name) and touches no control flow, here or in a consumer. The stages are
@@ -95,9 +95,9 @@
  * where the provider is launched directly); the cheap preflight before it and any wait
  * in the throttle's queue sit outside that bound. An `unavailable` provider is
  * not asked again for the rest of the run. A provider marked
- * `quietWhenAbsent` (muse: most containers do not carry it) is dropped without
- * a trace where its binary is missing, so a container without it reports
- * nothing about it.
+ * `quietWhenAbsent` (muse and agy: most containers carry neither) is dropped
+ * without a trace where its binary is missing, so a container without it
+ * reports nothing about it.
  *
  * The roster is the workflow's whole peer surface. Per-provider run arguments
  * are deliberately not carried — each would have to be parsed by every entry
@@ -114,7 +114,8 @@
  * directly (detached, collected under a deadline, torn down by
  * identity-checked PID) where the helper is absent or older than the provider,
  * and codex also where its passed/issues result names no review file the stage
- * could relay. It reports one vocabulary whichever path ran, which
+ * could relay. agy alone is never launched directly: there the script answers
+ * `unavailable`. It reports one vocabulary whichever path ran, which
  * carries straight into the stage's contract, and exits 3 for the one
  * condition that stops a cycle: a provider it could not prove dead.
  *
@@ -410,7 +411,8 @@ function cycleDeviationVerdict(recommendation) {
 // throttle, and the result all iterate this list, so no control flow in the
 // section or in a consumer names a provider. What follows an entry is
 // mechanical: refresh the embedded copy of this section, and give the new
-// provider its cases in scripts/test-subagent-destroy-boundary.mjs, which
+// provider its cases in scripts/test-subagent-destroy-boundary.mjs and its
+// preflight answers in scripts/test-review-cycle-retirement.mjs, each of which
 // fails until it has them. Every entry is asked the
 // same question with the same prompt and answers in the same shape, which is
 // what keeps the roster a list rather than a matrix: a provider differs only in
@@ -430,6 +432,7 @@ const CYCLE_PEER_PROVIDERS = [
     quietWhenAbsent: true,
     launchNote: " Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the user's saved Muse setting, and this stage leaves it as saved.",
   },
+  { id: "agy", quietWhenAbsent: true, launchNote: "" },
 ];
 
 // Peer-stage result. `outcome` uses the vocabulary `review-cycle-peer` reports
