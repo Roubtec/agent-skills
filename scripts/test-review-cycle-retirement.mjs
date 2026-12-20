@@ -2882,7 +2882,8 @@ const PEER_LAUNCH_CHECKS = 20;
     "Where a peer's first real launch of the run answers an auth/usage `unavailable`, the roster was wrong about that peer: it is out for the rest of the run, stated once.\n" +
     "An auth/usage `unavailable` from any later launch is that round's outcome and no more: the next round launches the peer again.\n" +
     "This holds for every peer alike, whatever its roster line said.\n" +
-    "A batch is one run, so a peer's first real launch of the run is its first across the batch.\n\n";
+    "A batch is one run, so a peer's first real launch of the run is its first across the batch.\n" +
+    "Launches of one peer sent at the same moment, as a batch sends one per entry, are its first launch together: it is out only where every one of them answers an auth/usage `unavailable`.\n\n";
   check(
     "each mirror asks the roster once per run for its peers and again in every new run, holds every peer to the one first-launch rule, and names no provider to probe or to launch",
     [codexStep, pluginsStep].every(
