@@ -85,8 +85,8 @@ The same bootstrap serves this skill and `address-reviews`:
    `avail-bytes=` is the starting input for Adaptive throttling below; where it reads `unknown`, measure it yourself (`df -k "$WT_BASE"`) before fanning out.
    An `orphan=` line names a leftover directory under the base that holds content and no registered worktree, and a `quarantined=` line one that `wt-bootstrap` moved aside: the script deleted neither, so name each in the final summary and never remove one yourself.
 
-2. **Preflight the peer once** unless `peer-opinions=off`, per the `review-cycle` skill's peer preflight.
-   Peer unavailability is never an error; proceed with own reviewers and note the reason once in the final summary.
+2. **Ask the peer roster once** unless `peer-opinions=off`, per the `review-cycle` skill's peer step.
+   A peer it calls unusable is never an error; proceed with own reviewers and the peers it lists, and note the reason once in the final summary.
 
 3. **Baseline the shared main checkout** — read its working-tree state now, before any worktree exists, as the reading the closing cleanliness report compares against (see "Main-checkout cleanliness report").
    Observe only; never "fix" a checkout that is already dirty.
@@ -227,11 +227,11 @@ For each task `T`, the moment it is ready:
      Either failing means redrive or resume that task's Phase A rather than handing Phase B a worktree nobody can build on.
      The rest of that skill's *The loop and its gates* binds this loop whole too, later additions included.
    - **Phase B — review:** spawn the task's fresh `explorer` reviewer only once its implementer's commits are on disk — its packet returned and adopted under the hard-check above — in its worktree; nothing about a sibling's phase enters into it.
-     At the same moment, unless `peer-opinions=off`, launch the task's peer while the peer remains available.
+     At the same moment, unless `peer-opinions=off`, launch every peer the roster lists, each while it remains available.
      Read the `review-cycle` skill's *The peer step* before the batch's first peer launch: every rule it states binds this batch whole, later additions included.
      Share that section's one session-local adaptive throttle across every task and round, queue launches it holds, and surface every step-down in the batch summary.
-     Before triage, wait for this task's own reviewer and for its peer if one was launched; then close the finished own-reviewer thread.
-   - A task exits the loop only when its round passes the `review-cycle` gate; tasks with issues carry both reports verbatim as separately labeled blocks into the next round's Phase A, under that skill's grounding, blocking-and-minor gating, dispute, timeout/retry, and forfeit rules — never re-summarized.
+     Before triage, wait for this task's own reviewer and for every peer that was launched; then close the finished own-reviewer thread.
+   - A task exits the loop only when its round passes the `review-cycle` gate; tasks with issues carry every report verbatim as separately labeled blocks into the next round's Phase A, under that skill's grounding, blocking-and-minor gating, dispute, timeout/retry, and forfeit rules — never re-summarized.
    - Repeat A→B until each task converges or hits the `review-cycle` round cap; a task still failing at the cap does **not** get a PR — surface its outstanding findings to the user.
 
    Concurrency is safe here **only because each subagent has its own worktree**.
@@ -326,7 +326,7 @@ Include in each implementer prompt:
 - **Reporting:** when done, report what was implemented, decisions/tradeoffs/deviations, and any areas needing focused review.
 
 On a fix-up round, spawn a fresh `worker` implementer for the task; do not continue the prior implementer thread with `send_input`.
-Paste both reports verbatim as separately labeled own-reviewer and peer blocks, omitting only a peer report forfeited under the `review-cycle` protocol, with the deviations and open questions that still stand, and instruct the implementer to address each finding specifically and report what changed (same branch, same worktree).
+Paste every report verbatim as separately labeled blocks, the own reviewer's and one per peer, omitting only a peer report forfeited under the `review-cycle` protocol, with the deviations and open questions that still stand, and instruct the implementer to address each finding specifically and report what changed (same branch, same worktree).
 
 ## Reviewer Agent
 
@@ -447,7 +447,7 @@ After the batch, provide a concise summary:
 
 - Each task: its PR link (or "local branch only" if PRs were skipped) and its terminal state — delivered, merged during the run, pushed without a PR, held by the guard, capped, crashed, storage-throttled, or skipped for a failed prerequisite.
 - How many review rounds each task needed, and any task that hit the `review-cycle` round cap without passing (with its outstanding findings).
-- Whether the peer participated; if it was unavailable or forfeited any rounds, note the reason once without treating it as a failure.
+- Which peers participated; if one was unavailable or forfeited any rounds, note the reason once without treating it as a failure.
 - The dependency graph actually used, the order in which tasks reached the guard, any base a merged sibling advanced (and the rebases it caused), and any base-branch/stacking choices worth flagging.
 - The **recommended merge order** using canonical PR branch names — `b1 → … → bN`, merge `b1` first — with the overlap check's answer: the pairs that share files, the pairs and branches that conflict, or that the check did not run.
   Independent-branch tie ordering is advisory.

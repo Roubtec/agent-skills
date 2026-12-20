@@ -3519,7 +3519,7 @@ function gathered({ workingBranch = "feature/x", items = [], reconcile, location
   for (const [name, path] of Object.entries(rcMirrors)) {
     const text = readFileSync(path, "utf8");
     if (!text.includes("tells it to read `<path>/fixer-brief.md` or `<path>/reviewer-brief.md` in full and carry it out")) roleMisses.push(`${name} does not hand the Fixer and Reviewer to their briefs`);
-    if (!text.includes("Its prompt is `peer-brief.md` copied in whole")) roleMisses.push(`${name} does not open the peer prompt with its brief`);
+    if (!text.includes("Each one's prompt is `peer-brief.md` copied in whole")) roleMisses.push(`${name} does not open the peer prompt with its brief`);
   }
   check("each role's brief is one file, byte-identical in both mirrors, named by both skills, and still carrying the rules the gates read its answer by", roleMisses.length === 0, roleMisses.join("; "));
   for (const [name, path] of Object.entries(rcMirrors)) {
