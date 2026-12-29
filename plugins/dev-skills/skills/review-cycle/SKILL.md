@@ -141,6 +141,7 @@ Where a peer's first real launch of the run answers an auth/usage `unavailable`,
 An auth/usage `unavailable` from any later launch is that round's outcome and no more: the next round launches the peer again.
 This holds for every peer alike, whatever its roster line said.
 A batch is one run, so a peer's first real launch of the run is its first across the batch.
+Where a peer's first real launches of the run go out together, as a batch's do when several entries reach review at once, they decide as one: the peer is out where any of them answers an auth/usage `unavailable` and none of them comes back `passed` or `issues`.
 
 **What a peer is told is a facts file and nothing else.**
 Write the evidence the Peers role above lists to a file of its own, and never the implementer's reasoning: the script builds the prompt from `peer-brief.md` and that file alone.
