@@ -1793,7 +1793,7 @@ is "11: so is one whose child left for a session of its own, for both probes of 
 ok "11: ...and none of these waited for the child" $?
 outlived=0
 while read -r pid; do
-	kill "$pid" 2>/dev/null && outlived=$((outlived + 1))
+	alive "$pid" && kill "$pid" 2>/dev/null && outlived=$((outlived + 1))
 done <"$STEER/escaped.pids"
 is "11: ...both of which had left the group, and so outlived its end" "$outlived" 2
 
