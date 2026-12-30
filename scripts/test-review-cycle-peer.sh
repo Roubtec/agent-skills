@@ -1791,7 +1791,11 @@ OUT="$(peer preflight --provider agy 2>&1)"
 is "11: so is one whose child left for a session of its own, for both probes of agy" "$?|$(first)|$(val reason)" "0|outcome=unavailable|agy allowance spent, resets 2027-01-04T00:00:00Z"
 [ $((SECONDS - hung_since)) -lt 50 ]
 ok "11: ...and none of these waited for the child" $?
-while read -r pid; do kill "$pid" 2>/dev/null; done <"$STEER/escaped.pids"
+outlived=0
+while read -r pid; do
+	kill "$pid" 2>/dev/null && outlived=$((outlived + 1))
+done <"$STEER/escaped.pids"
+is "11: ...both of which had left the group, and so outlived its end" "$outlived" 2
 
 fresh
 OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
