@@ -418,22 +418,23 @@ probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 	[ "$PROBE_RC" != 124 ] || PROBE_OUT="the $PROVIDER probe did not answer within $PROBE_SECONDS seconds"
 }
 
-# Prints the first reset time in agy's usage report, and fails unless that
-# report was read and no bucket of any group in it has anything left. Which
-# bucket a launch draws on is not known here, nor whether the buckets of one
-# group are limits that all hold or alternatives (one group with one bucket is
-# all that has been seen), so anything left anywhere is a peer to launch, and
-# the first reset is when that may be so again.
-agy_spent_until() {
+# Sets AGY_RESET to the first reset time in agy's usage report, and fails
+# unless that report was read and no bucket of any group in it has anything
+# left. Which bucket a launch draws on is not known here, nor whether the
+# buckets of one group are limits that all hold or alternatives (one group with
+# one bucket is all that has been seen), so anything left anywhere is a peer to
+# launch, and the first reset is when that may be so again. Not for a `$(...)`:
+# the trap of `bounded` would then miss a signal sent to this script alone.
+agy_spent() {
 	local file rc
 	file="$(mktemp)" || return 1
-	bounded env AGY_CLI_DISABLE_AUTO_UPDATE=true agy usage --json >"$file" 2>/dev/null && jq -er '
+	bounded env AGY_CLI_DISABLE_AUTO_UPDATE=true agy usage --json >"$file" 2>/dev/null && AGY_RESET="$(jq -er '
 		.command.data.groups
 		| select(type == "array" and length > 0 and all(.buckets | type == "array" and length > 0))
 		| [.[].buckets[]]
 		| select(all(.remaining_fraction == 0 and (.reset_time | type == "string" and length > 0)))
 		| map(.reset_time)
-		| min' "$file" 2>/dev/null
+		| min' "$file" 2>/dev/null)"
 	rc=$?
 	rm -f "$file"
 	return "$rc"
@@ -449,7 +450,6 @@ jq_missed() {
 }
 
 preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
-	local back
 	PF_OUTCOME=unavailable PF_REASON=""
 	if ! command -v "$PROVIDER" >/dev/null 2>&1; then
 		PF_REASON='missing binary'
@@ -504,8 +504,8 @@ preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
 		probe env AGY_CLI_DISABLE_AUTO_UPDATE=true agy login --status
 		if [ "$PROBE_RC" != 0 ]; then
 			PF_REASON="${PROBE_OUT:-agy login --status exited $PROBE_RC}"
-		elif back="$(agy_spent_until)"; then
-			PF_REASON="agy allowance spent, resets $back"
+		elif agy_spent; then
+			PF_REASON="agy allowance spent, resets $AGY_RESET"
 		else
 			PF_OUTCOME=available
 		fi

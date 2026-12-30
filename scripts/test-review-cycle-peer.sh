@@ -1799,27 +1799,29 @@ is "11: ...both of which had left the group, and so outlived its end" "$outlived
 
 # Cancelling the script ends the probe it is waiting for. Job control gives the
 # script a group to signal, as a terminal does, and leaves SIGINT deliverable.
-cancel_case() { # <signal> <which agy probe hangs>
-	local script _
+cancel_case() { # <signal> <group|script: who gets it> <which agy probe hangs>
+	local script to _
 	fresh
-	touch "$STEER/agy.hangs.$2"
+	touch "$STEER/agy.hangs.$3"
 	set -m
-	REVIEW_CYCLE_PEER_PROBE_SECONDS=30 peer preflight --provider agy >"$STEER/cancelled.out" 2>&1 &
+	REVIEW_CYCLE_PEER_PROBE_SECONDS=30 PATH="$BIN:/usr/bin:/bin" bash "$HELPER" preflight --provider agy >"$STEER/cancelled.out" 2>&1 &
 	script=$!
 	set +m
+	to="$script"
+	[ "$2" != group ] || to="-$script"
 	for _ in $(seq 100); do
 		[ ! -s "$STEER/hung.pid" ] || break
 		sleep 0.1
 	done
-	kill -s "$1" -- "-$script"
+	kill -s "$1" -- "$to"
 	wait "$script" 2>/dev/null
-	is "11: a script stopped by $1 during the $2 probe answers nothing" "$?|$(cat "$STEER/cancelled.out")" "$((128 + $(kill -l "$1")))|"
+	is "11: a $1 to the $2 during the $3 probe ends it with no answer" "$?|$(cat "$STEER/cancelled.out")" "$((128 + $(kill -l "$1")))|"
 	[ -s "$STEER/hung.pid" ] && gone "$(cat "$STEER/hung.pid")"
 	ok "11: ...and leaves nothing of the probe running" $?
 }
-for signal in INT TERM HUP; do
-	cancel_case "$signal" login
-	cancel_case "$signal" usage
+for probe in login usage; do
+	for signal in INT TERM HUP; do cancel_case "$signal" group "$probe"; done
+	cancel_case TERM script "$probe"
 done
 
 fresh
