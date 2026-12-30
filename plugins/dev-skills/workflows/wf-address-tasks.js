@@ -1242,7 +1242,8 @@ function cycleDeviationVerdict(recommendation) {
 // throttle, and the result all iterate this list, so no control flow in the
 // section or in a consumer names a provider. What follows an entry is
 // mechanical: refresh the embedded copy of this section, and give the new
-// provider its cases in scripts/test-subagent-destroy-boundary.mjs, which
+// provider its cases in scripts/test-subagent-destroy-boundary.mjs and its
+// preflight answers in scripts/test-review-cycle-retirement.mjs, each of which
 // fails until it has them. Every entry is asked the
 // same question with the same prompt and answers in the same shape, which is
 // what keeps the roster a list rather than a matrix: a provider differs only in
@@ -1262,6 +1263,7 @@ const CYCLE_PEER_PROVIDERS = [
     quietWhenAbsent: true,
     launchNote: " Set no `MUSE_CONTRIBUTOR_MODE` for the call: contributor mode is the user's saved Muse setting, and this stage leaves it as saved.",
   },
+  { id: "agy", quietWhenAbsent: true, launchNote: "" },
 ];
 
 // Peer-stage result. `outcome` uses the vocabulary `review-cycle-peer` reports
