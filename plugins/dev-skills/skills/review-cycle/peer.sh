@@ -54,6 +54,8 @@
 #            does: no bucket of that report has anything left, and the reason
 #            names the first of them to reset. A report that cannot be read
 #            that way leaves agy `available`.
+#            A probe that has not answered in 20 seconds is stopped and counts
+#            as one that failed.
 #            It launches no review, and `roster` asks it of every peer.
 #
 # run        Review the committed state of --worktree, read-only. --effort
@@ -199,10 +201,10 @@
 # itself failed before it could classify anything; 64 on a usage error.
 #
 # Needs jq to read a `peer-review-run` or claude result (without it codex is
-# launched directly) and agy's usage report (without it a spent allowance goes
-# unseen), and for the direct launch a way to tell one process
-# from a later one under its PID: Linux /proc, or `ps` where there is none
-# (macOS). `roster` reads its ancestry from the same two.
+# launched directly, and `preflight` answers `unavailable` for a provider whose
+# result could not be read) and agy's usage report, and for the direct launch a
+# way to tell one process from a later one under its PID: Linux /proc, or `ps`
+# where there is none (macOS). `roster` reads its ancestry from the same two.
 # Written for bash 3.2 and later.
 set -u
 umask 077
@@ -235,6 +237,9 @@ MODEL_REFUSED='does not exist or you lack access'
 PEER_PROC_ROOT=/proc
 [ -r /proc/self/stat ] || PEER_PROC_ROOT=""
 POLL="${REVIEW_CYCLE_PEER_POLL_SECONDS:-2}"
+# How long one preflight probe may take. A roster makes five at most, which
+# together stay inside a caller's default two-minute tool wait.
+PROBE_SECONDS="${REVIEW_CYCLE_PEER_PROBE_SECONDS:-20}"
 SELF="${BASH_SOURCE[0]}"
 
 note() { printf 'peer: %s\n' "$*" >&2; }
@@ -373,11 +378,37 @@ UNAVAILABLE_RE='not (logged|signed) ?in|missing [a-z]+ credentials|please (run )
 
 # --- preflight ---------------------------------------------------------------
 
+# Runs a probe under PROBE_SECONDS, so that one CLI that hangs costs `roster`
+# that provider and not its answer about the others. The probe gets a process
+# group of its own, which is killed once it is done with: a child it left behind
+# would hold the caller's `$(...)` open past any deadline. Not `timeout`, which
+# macOS does not ship.
+bounded() { # <command...>: its output and status, or 124 where it was stopped
+	local pid end rc=124
+	set -m
+	"$@" </dev/null &
+	pid=$!
+	set +m
+	end=$((SECONDS + PROBE_SECONDS))
+	while kill -0 "$pid" 2>/dev/null; do
+		[ "$SECONDS" -lt "$end" ] || break
+		sleep 0.1
+	done
+	if ! kill -0 "$pid" 2>/dev/null; then
+		wait "$pid"
+		rc=$?
+	fi
+	kill -KILL -- "-$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	return "$rc"
+}
+
 probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 	local out
-	out="$("$@" 2>&1 </dev/null)"
+	out="$(bounded "$@" 2>&1)"
 	PROBE_RC=$?
 	PROBE_OUT="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
+	[ "$PROBE_RC" != 124 ] || PROBE_OUT="the $PROVIDER probe did not answer within $PROBE_SECONDS seconds"
 }
 
 # Prints the first reset time in agy's usage report, and fails unless that
@@ -388,14 +419,23 @@ probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 # the first reset is when that may be so again.
 agy_spent_until() {
 	local report
-	report="$(agy usage --json 2>/dev/null </dev/null)" || return 1
+	report="$(bounded env AGY_CLI_DISABLE_AUTO_UPDATE=true agy usage --json 2>/dev/null)" || return 1
 	printf '%s\n' "$report" | jq -er '
 		.command.data.groups
 		| select(type == "array" and length > 0 and all(.buckets | type == "array" and length > 0))
 		| [.[].buckets[]]
-		| select(all(.remaining_fraction == 0 and (.reset_time | type == "string")))
+		| select(all(.remaining_fraction == 0 and (.reset_time | type == "string" and length > 0)))
 		| map(.reset_time)
 		| min' 2>/dev/null
+}
+
+# Whether `run` could launch $PROVIDER and not read what came back: every
+# result of the helper is JSON, and so is a direct claude's. codex alone is
+# launched directly instead.
+jq_missed() {
+	! command -v jq >/dev/null 2>&1 || return 1
+	[ "$PROVIDER" != codex ] || return 1
+	[ "$PROVIDER" = claude ] || command -v peer-review-run >/dev/null 2>&1
 }
 
 preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
@@ -408,6 +448,10 @@ preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
 	fi
 	if [ "$MANUAL" = never ] && ! command -v peer-review-run >/dev/null 2>&1; then
 		PF_REASON="$PROVIDER has no direct launch: $HELPER_ABSENT"
+		return 0
+	fi
+	if jq_missed; then
+		PF_REASON="jq is required to read the $PROVIDER result"
 		return 0
 	fi
 	case "$PROVIDER" in
@@ -445,7 +489,9 @@ preflight_probe() { # sets PF_OUTCOME and PF_REASON for $PROVIDER, its row read
 		# No API key defers this one: the sign-in probe speaks for a key and
 		# for application default credentials as it does for a login. It
 		# still succeeds once the allowance is spent, hence the second read.
-		probe agy login --status
+		# Both switch off the update agy otherwise starts in the background,
+		# which could replace the binary another review is running.
+		probe env AGY_CLI_DISABLE_AUTO_UPDATE=true agy login --status
 		if [ "$PROBE_RC" != 0 ]; then
 			PF_REASON="${PROBE_OUT:-agy login --status exited $PROBE_RC}"
 		elif back="$(agy_spent_until)"; then
@@ -1086,14 +1132,12 @@ cmd_run() {
 	choose_budget
 	if command -v peer-review-run >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
 		if run_helper; then return 0; fi
+	elif jq_missed; then
+		die "jq is required to read the $PROVIDER result"
 	elif command -v peer-review-run >/dev/null 2>&1; then
-		[ "$PROVIDER" = codex ] || die "jq is required to read the $PROVIDER result"
 		R_FALLBACK="$JQ_ABSENT"
 	else
 		R_FALLBACK="$HELPER_ABSENT"
-	fi
-	if [ "$PROVIDER" = claude ]; then
-		command -v jq >/dev/null 2>&1 || die "jq is required to read the claude result"
 	fi
 	if [ "$MANUAL" = never ]; then
 		why="$R_FALLBACK" R_FALLBACK=""

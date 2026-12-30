@@ -32,6 +32,8 @@ cleanup() {
 }
 trap cleanup EXIT
 export REVIEW_CYCLE_PEER_POLL_SECONDS=0.1
+# A powbox container sets it for every session, which would hide a probe that does not.
+unset AGY_CLI_DISABLE_AUTO_UPDATE
 
 checks=0
 fails=0
@@ -269,6 +271,7 @@ cat >"$NOHELPER/muse" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = usage ]; then
 	state="$(cat "$STEER/muse.usage" 2>/dev/null || echo ok)"
+	[ ! -e "$STEER/muse.leaves" ] || { sleep 61 & echo $! >"$STEER/hung.pid"; }
 	[ "$state" = ok ] && { echo "plan: wonder"; exit 0; }
 	echo "$state" >&2
 	exit 1
@@ -322,6 +325,8 @@ STUB
 # is a launch this script must never make, and is logged as one.
 cat >"$NOHELPER/agy" <<'STUB'
 #!/usr/bin/env bash
+echo "$1 ${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}" >>"$STEER/agy.updates"
+[ ! -e "$STEER/agy.hangs.$1" ] || { sleep 61 & echo $! >"$STEER/hung.pid"; wait; }
 case "$*" in
 "login --status")
 	state="$(cat "$STEER/agy.login" 2>/dev/null || echo ok)"
@@ -1725,6 +1730,8 @@ echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"M
 agy_probe_case "nor an empty bucket that names no reset time" "outcome=available" ""
 echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Models","buckets":[{"remaining_fraction":0,"reset_time":1798934400}]}]}}}' >"$STEER/agy.usage"
 agy_probe_case "nor one whose reset time is no string" "outcome=available" ""
+agy_usage "0@"
+agy_probe_case "nor one whose reset time is an empty string" "outcome=available" ""
 echo '{"status":"SUCCESS","response":"0 of your allowance is left"}' >"$STEER/agy.usage"
 agy_probe_case "nor a report of another shape" "outcome=available" ""
 echo 'usage: 0% left, resets tomorrow' >"$STEER/agy.usage"
@@ -1733,13 +1740,49 @@ agy_usage "0@2027-01-04T00:00:00Z"
 echo 1 >"$STEER/agy.usage.rc"
 agy_probe_case "nor a spent report from a usage command that failed" "outcome=available" ""
 rm "$STEER/agy.usage.rc"
-OUT="$(nojq preflight --provider agy 2>&1)"
-is "11: without jq the report cannot be read, so a spent agy stays available, and nothing is said on stderr" "$?|$OUT" "0|outcome=available
-reason=
-provider=agy"
 is "11: (each of those probes asked for the report)" "$(wc -l <"$STEER/agy.asked" | tr -d ' ')" 16
+is "11: no probe of agy leaves its self-update on" "$(sort -u "$STEER/agy.updates")" "login true
+usage true"
+for provider in claude muse agy; do
+	OUT="$(nojq preflight --provider "$provider" 2>&1)"
+	is "11: without jq a run could not read the $provider result, so preflight says so first" "$?|$(first)|$(val reason)" "0|outcome=unavailable|jq is required to read the $provider result"
+done
+OUT="$(nojq preflight --provider codex 2>&1)"
+is "11: ...while codex, launched directly there, is available" "$?|$(first)" "0|outcome=available"
+rm "$NOJQ/peer-review-run"
+OUT="$(nojq preflight --provider muse 2>&1)"
+is "11: ...as is muse where no helper is there to answer in JSON" "$?|$(first)" "0|outcome=available"
+OUT="$(nojq preflight --provider claude 2>&1)"
+is "11: ...but not claude, whose own result is JSON" "$?|$(first)|$(val reason)" "0|outcome=unavailable|jq is required to read the claude result"
+ln -s "$ALL/peer-review-run" "$NOJQ/peer-review-run"
+
 [ ! -e "$STEER/agy.launched" ] && [ ! -e "$STEER/helper.calls" ]
 ok "11: no probe launched a review" $?
+
+# A probe that hangs, or leaves a child holding its output, is stopped.
+# The child sleeps 61 seconds, so three probes that waited for it would show.
+hung() { REVIEW_CYCLE_PEER_PROBE_SECONDS=1 peer "$@" 2>&1; }
+hung_since=$SECONDS
+fresh
+touch "$STEER/agy.hangs.login"
+OUT="$(hung roster --self claude)"
+is "11: a sign-in probe that hangs costs the roster agy and no other peer" "$?|$(kinds)|$(line_of agy)" "0|peer:codex peer:muse unusable:agy |unusable=agy${TAB}the agy probe did not answer within 1 seconds"
+gone "$(cat "$STEER/hung.pid")"
+ok "11: ...and leaves nothing of the probe running" $?
+rm "$STEER/agy.hangs.login"
+touch "$STEER/agy.hangs.usage"
+OUT="$(hung preflight --provider agy)"
+is "11: a usage probe that hangs says nothing about the allowance: available" "$?|$(first)|$(val reason)" "0|outcome=available|"
+gone "$(cat "$STEER/hung.pid")"
+ok "11: ...and is not left running either" $?
+fresh
+touch "$STEER/muse.leaves"
+OUT="$(hung preflight --provider muse)"
+is "11: a probe that answers and leaves a child holding its output is taken at its answer" "$?|$(first)|$(val reason)" "0|outcome=available|"
+gone "$(cat "$STEER/hung.pid")"
+ok "11: ...with the child gone" $?
+[ $((SECONDS - hung_since)) -lt 50 ]
+ok "11: ...none of the three having waited for that child" $?
 
 fresh
 OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
