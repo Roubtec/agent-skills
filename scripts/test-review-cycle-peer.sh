@@ -1797,6 +1797,31 @@ while read -r pid; do
 done <"$STEER/escaped.pids"
 is "11: ...both of which had left the group, and so outlived its end" "$outlived" 2
 
+# Cancelling the script ends the probe it is waiting for. Job control gives the
+# script a group to signal, as a terminal does, and leaves SIGINT deliverable.
+cancel_case() { # <signal> <which agy probe hangs>
+	local script _
+	fresh
+	touch "$STEER/agy.hangs.$2"
+	set -m
+	REVIEW_CYCLE_PEER_PROBE_SECONDS=30 peer preflight --provider agy >"$STEER/cancelled.out" 2>&1 &
+	script=$!
+	set +m
+	for _ in $(seq 100); do
+		[ ! -s "$STEER/hung.pid" ] || break
+		sleep 0.1
+	done
+	kill -s "$1" -- "-$script"
+	wait "$script" 2>/dev/null
+	is "11: a script stopped by $1 during the $2 probe answers nothing" "$?|$(cat "$STEER/cancelled.out")" "$((128 + $(kill -l "$1")))|"
+	[ -s "$STEER/hung.pid" ] && gone "$(cat "$STEER/hung.pid")"
+	ok "11: ...and leaves nothing of the probe running" $?
+}
+for signal in INT TERM HUP; do
+	cancel_case "$signal" login
+	cancel_case "$signal" usage
+done
+
 fresh
 OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"
 RC=$?

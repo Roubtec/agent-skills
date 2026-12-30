@@ -380,14 +380,17 @@ UNAVAILABLE_RE='not (logged|signed) ?in|missing [a-z]+ credentials|please (run )
 
 # Runs a probe under PROBE_SECONDS, so that one CLI that hangs costs `roster`
 # that provider and not its answer about the others. The probe gets a process
-# group of its own, which is killed once it is done with. Send its output to a
-# file and never to a `$(...)`: a child that left the group would hold that open
-# past any deadline. Not `timeout`, which macOS does not ship.
+# group of its own, which is killed once it is done with. A Ctrl+C at this
+# script does not reach that group, so an EXIT trap, which bash runs on a signal
+# too, kills it then. Send its output to a file and never to a `$(...)`: a child
+# that left the group would hold that open past any deadline. Not `timeout`,
+# which macOS does not ship.
 bounded() { # <command...>: its output and status, or 124 where it was stopped
 	local pid end rc=124
 	set -m
 	"$@" </dev/null &
 	pid=$!
+	trap 'kill -KILL -- "-$pid" 2>/dev/null' EXIT
 	set +m
 	end=$((SECONDS + PROBE_SECONDS))
 	while kill -0 "$pid" 2>/dev/null; do
@@ -399,6 +402,7 @@ bounded() { # <command...>: its output and status, or 124 where it was stopped
 		rc=$?
 	fi
 	kill -KILL -- "-$pid" 2>/dev/null
+	trap - EXIT
 	wait "$pid" 2>/dev/null
 	return "$rc"
 }
