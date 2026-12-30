@@ -327,6 +327,7 @@ cat >"$NOHELPER/agy" <<'STUB'
 #!/usr/bin/env bash
 echo "$1 ${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}" >>"$STEER/agy.updates"
 [ ! -e "$STEER/agy.hangs.$1" ] || { sleep 61 & echo $! >"$STEER/hung.pid"; wait; }
+[ ! -e "$STEER/agy.escapes.$1" ] || { setsid sleep 61 & echo $! >>"$STEER/escaped.pids"; sleep 0.2; }
 case "$*" in
 "login --status")
 	state="$(cat "$STEER/agy.login" 2>/dev/null || echo ok)"
@@ -1107,7 +1108,7 @@ is "6: ...which it had started" "$(cat "$STEER/codex.count")" 1
 # Everything the helper and the stubs call, and no jq.
 NOJQ="$WORKDIR/bin-nojq"
 mkdir "$NOJQ"
-for tool in bash sh env sed awk tr cut cat mkdir dirname date sleep nohup mv head tail grep git chmod readlink; do
+for tool in bash sh env sed awk tr cut cat mkdir dirname date sleep nohup mv head tail grep git chmod readlink mktemp rm; do
 	ln -s "$(PATH=/usr/bin:/bin command -v "$tool")" "$NOJQ/$tool"
 done
 for tool in peer-review-run codex claude muse agy; do ln -s "$ALL/$tool" "$NOJQ/$tool"; done
@@ -1760,19 +1761,21 @@ ln -s "$ALL/peer-review-run" "$NOJQ/peer-review-run"
 ok "11: no probe launched a review" $?
 
 # A probe that hangs, or leaves a child holding its output, is stopped.
-# The child sleeps 61 seconds, so three probes that waited for it would show.
-hung() { REVIEW_CYCLE_PEER_PROBE_SECONDS=1 peer "$@" 2>&1; }
+# The child sleeps 61 seconds, so a probe that waited for it would show.
+hung() { REVIEW_CYCLE_PEER_PROBE_SECONDS=3 peer "$@" 2>&1; }
 hung_since=$SECONDS
 fresh
 touch "$STEER/agy.hangs.login"
 OUT="$(hung roster --self claude)"
-is "11: a sign-in probe that hangs costs the roster agy and no other peer" "$?|$(kinds)|$(line_of agy)" "0|peer:codex peer:muse unusable:agy |unusable=agy${TAB}the agy probe did not answer within 1 seconds"
+is "11: a sign-in probe that hangs costs the roster agy and no other peer" "$?|$(kinds)|$(line_of agy)" "0|peer:codex peer:muse unusable:agy |unusable=agy${TAB}the agy probe did not answer within 3 seconds"
 gone "$(cat "$STEER/hung.pid")"
 ok "11: ...and leaves nothing of the probe running" $?
-rm "$STEER/agy.hangs.login"
+rm "$STEER/agy.hangs.login" "$STEER/hung.pid"
 touch "$STEER/agy.hangs.usage"
 OUT="$(hung preflight --provider agy)"
 is "11: a usage probe that hangs says nothing about the allowance: available" "$?|$(first)|$(val reason)" "0|outcome=available|"
+[ -s "$STEER/hung.pid" ]
+ok "11: ...and was asked" $?
 gone "$(cat "$STEER/hung.pid")"
 ok "11: ...and is not left running either" $?
 fresh
@@ -1781,8 +1784,14 @@ OUT="$(hung preflight --provider muse)"
 is "11: a probe that answers and leaves a child holding its output is taken at its answer" "$?|$(first)|$(val reason)" "0|outcome=available|"
 gone "$(cat "$STEER/hung.pid")"
 ok "11: ...with the child gone" $?
+fresh
+touch "$STEER/agy.escapes.login" "$STEER/agy.escapes.usage"
+agy_usage "0@2027-01-04T00:00:00Z"
+OUT="$(peer preflight --provider agy 2>&1)"
+is "11: so is one whose child left for a session of its own, for both probes of agy" "$?|$(first)|$(val reason)" "0|outcome=unavailable|agy allowance spent, resets 2027-01-04T00:00:00Z"
 [ $((SECONDS - hung_since)) -lt 50 ]
-ok "11: ...none of the three having waited for that child" $?
+ok "11: ...and none of these waited for the child" $?
+while read -r pid; do kill "$pid" 2>/dev/null; done <"$STEER/escaped.pids"
 
 fresh
 OUT="$(peer run --provider agy --worktree "$REPO" --artifact-dir "$A" --facts "$FACTS")"

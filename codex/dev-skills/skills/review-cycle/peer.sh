@@ -380,9 +380,9 @@ UNAVAILABLE_RE='not (logged|signed) ?in|missing [a-z]+ credentials|please (run )
 
 # Runs a probe under PROBE_SECONDS, so that one CLI that hangs costs `roster`
 # that provider and not its answer about the others. The probe gets a process
-# group of its own, which is killed once it is done with: a child it left behind
-# would hold the caller's `$(...)` open past any deadline. Not `timeout`, which
-# macOS does not ship.
+# group of its own, which is killed once it is done with. Send its output to a
+# file and never to a `$(...)`: a child that left the group would hold that open
+# past any deadline. Not `timeout`, which macOS does not ship.
 bounded() { # <command...>: its output and status, or 124 where it was stopped
 	local pid end rc=124
 	set -m
@@ -404,10 +404,13 @@ bounded() { # <command...>: its output and status, or 124 where it was stopped
 }
 
 probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
-	local out
-	out="$(bounded "$@" 2>&1)"
+	local file
+	PROBE_RC=1 PROBE_OUT='cannot create a temporary file'
+	file="$(mktemp)" || return 0
+	bounded "$@" >"$file" 2>&1
 	PROBE_RC=$?
-	PROBE_OUT="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
+	PROBE_OUT="$(awk 'NF { print; exit }' "$file")"
+	rm -f "$file"
 	[ "$PROBE_RC" != 124 ] || PROBE_OUT="the $PROVIDER probe did not answer within $PROBE_SECONDS seconds"
 }
 
@@ -418,15 +421,18 @@ probe() { # <command...>: sets PROBE_RC and PROBE_OUT (first non-empty line)
 # all that has been seen), so anything left anywhere is a peer to launch, and
 # the first reset is when that may be so again.
 agy_spent_until() {
-	local report
-	report="$(bounded env AGY_CLI_DISABLE_AUTO_UPDATE=true agy usage --json 2>/dev/null)" || return 1
-	printf '%s\n' "$report" | jq -er '
+	local file rc
+	file="$(mktemp)" || return 1
+	bounded env AGY_CLI_DISABLE_AUTO_UPDATE=true agy usage --json >"$file" 2>/dev/null && jq -er '
 		.command.data.groups
 		| select(type == "array" and length > 0 and all(.buckets | type == "array" and length > 0))
 		| [.[].buckets[]]
 		| select(all(.remaining_fraction == 0 and (.reset_time | type == "string" and length > 0)))
 		| map(.reset_time)
-		| min' 2>/dev/null
+		| min' "$file" 2>/dev/null
+	rc=$?
+	rm -f "$file"
+	return "$rc"
 }
 
 # Whether `run` could launch $PROVIDER and not read what came back: every
